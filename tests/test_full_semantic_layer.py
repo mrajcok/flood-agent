@@ -44,6 +44,13 @@ async def test_system_prompt_carries_full_semantic_layer_and_no_telemetry(real_l
     system = llm.calls[0][0]
     assert system["role"] == "system"
     prompt = system["content"]
+    # the shared part (dialect, functions, one line per table), then every table's section, then the metrics
+    order = ["\ndialect: ", "\nfunctions:\n", "\ntelemetry_tables:\n", "\nflows:\n", "\ndns_metadata:\n",
+             "\ndiameter:\n", "\nmetrics:\n", "\n# Result Tables\n"]
+    positions = [prompt.index(heading) for heading in order]
+    assert positions == sorted(positions)
+    # labels and keywords are the page's alone
+    assert "label:" not in prompt and "keywords:" not in prompt
     # dialect, Time Key rule, now() for relative phrases
     assert "sqlite" in prompt and "etime" in prompt
     assert "now()" in prompt and "last hour" in prompt

@@ -1,7 +1,14 @@
-"""The Semantic Layer: a hand-authored YAML file rendered into the system prompt."""
+"""The Semantic Layer: a hand-authored YAML file rendered into the system prompt.
 
+It renders as separate pieces, so that a table's own part can be sent apart from what every table shares: the shared
+part (`shared_part`), a section per table (`table_section`) and the metrics (`metrics_section`), each of which knows
+the tables it reads (`metric_tables`). `render` is all of them. A table's `label` and `keywords` are the page's alone
+and are in none of them."""
+
+import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 import yaml
 
@@ -76,6 +83,36 @@ Metadata (column names, types, row counts). Rules:
 """
 
 
+_NOT_IN_SECTION = ("label", "keywords", "summary")  # the first two are the page's alone; the summary is shared
+
+
+def _yaml(data: dict, **options) -> str:
+    return yaml.safe_dump(data, sort_keys=False, **options) if data else ""
+
+
+@dataclass(frozen=True)
+class Keyword:
+    """A word that calls for a table. `whole_word`: it matches only a whole word, not the start of a longer one."""
+
+    word: str
+    whole_word: bool = False
+
+
+def _keyword(table: str, entry) -> Keyword:
+    """A `keywords:` entry: a word, or {word: ..., whole_word: true}."""
+    spec = {"word": entry} if isinstance(entry, str) else entry
+    if isinstance(spec, dict) and set(spec) <= {"word", "whole_word"}:
+        word, whole_word = spec.get("word"), spec.get("whole_word", False)
+        if isinstance(word, str) and isinstance(whole_word, bool):
+            return Keyword(word, whole_word)
+    raise _bad_keywords(table)
+
+
+def _bad_keywords(table: str) -> ValueError:
+    return ValueError(f"Semantic Layer: keywords of table {table!r} must be a list of words or "
+                      "{word: ..., whole_word: true|false}")
+
+
 class SemanticLayer:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -88,11 +125,13 @@ class SemanticLayer:
         return own or self.data.get("time_key") or ""
 
     def _validate(self) -> None:
-        """Refuse to start on a table without its Time Key column, on one column name with two formats, or on a
-        `restricted` that is not a boolean."""
+        """Refuse to start on a table without its Time Key column, on one column name with two formats, on a
+        `restricted` that is not a boolean, on malformed keywords, or on a metric that does not name the tables it
+        reads."""
         tables = self.data.get("tables") or {}
         seen: dict[str, tuple[str, tuple]] = {}
         for table, spec in tables.items():
+            self.keywords(table)
             cols = (spec or {}).get("columns") or {}
             key = self.time_key(table)
             if key and key not in cols:
@@ -108,10 +147,25 @@ class SemanticLayer:
                         f"tables {seen[name][0]!r} and {table!r}"
                     )
                 seen.setdefault(name, (table, fmt))
+        for name, spec in (self.data.get("metrics") or {}).items():
+            reads = (spec or {}).get("tables")
+            if not isinstance(reads, list) or not reads or not all(t in tables for t in reads):
+                raise ValueError(f"Semantic Layer: metric {name!r} must list the described tables it reads in `tables:`")
 
     def table_names(self) -> list[str]:
         """Names of the Telemetry Database tables described in the Semantic Layer's `tables:` map."""
         return list(self.data.get("tables") or {})
+
+    def label(self, table: str) -> str:
+        """What the page calls the table (its name if it has no label). Never sent to the LLM."""
+        return (self.data["tables"][table] or {}).get("label") or table
+
+    def keywords(self, table: str) -> tuple[Keyword, ...]:
+        """The words in a prompt that call for the table. Never sent to the LLM."""
+        entries = (self.data["tables"][table] or {}).get("keywords") or []
+        if not isinstance(entries, list):
+            raise _bad_keywords(table)
+        return tuple(_keyword(table, entry) for entry in entries)
 
     def restricted_columns(self) -> dict[str, tuple[str, ...]]:
         """Each Telemetry Database table described here, with its Restricted Columns, in the order described."""
@@ -146,8 +200,34 @@ class SemanticLayer:
                 out[c] = {"kind": "plain"}
         return out
 
+    def shared_part(self) -> str:
+        """What every table shares: dialect and Time Key rules, then functions, then one line per Telemetry table."""
+        tables = self.data.get("tables") or {}
+        shared = {k: v for k, v in self.data.items() if k not in ("tables", "metrics", "functions")}
+        if "functions" in self.data:
+            shared["functions"] = self.data["functions"]
+        summaries = {name: (spec or {}).get("summary", "") for name, spec in tables.items()}
+        # `width`: one line per table, however long its summary
+        return _yaml(shared) + (_yaml({"telemetry_tables": summaries}, width=sys.maxsize) if summaries else "")
+
+    def table_section(self, table: str) -> str:
+        """One table's own part: its description, columns, enums and examples."""
+        spec = self.data["tables"][table] or {}
+        return _yaml({table: {k: v for k, v in spec.items() if k not in _NOT_IN_SECTION}})
+
+    def metric_tables(self) -> dict[str, tuple[str, ...]]:
+        """Each metric, with the Telemetry tables it reads, in the order described."""
+        return {name: tuple(spec["tables"]) for name, spec in (self.data.get("metrics") or {}).items()}
+
+    def metrics_section(self, names: Iterable[str]) -> str:
+        """The named metrics, in the order given ("" for none)."""
+        metrics = {n: {k: v for k, v in self.data["metrics"][n].items() if k != "tables"} for n in names}
+        return _yaml({"metrics": metrics}) if metrics else ""
+
     def render(self) -> str:
-        return yaml.safe_dump(self.data, sort_keys=False)
+        """The whole Semantic Layer: the shared part, every table's section, then every metric."""
+        sections = "".join(self.table_section(table) for table in self.table_names())
+        return f"{self.shared_part()}{sections}{self.metrics_section(self.metric_tables())}"
 
     def system_prompt(self, result_tables: "list[Table] | None" = None) -> str:
         """The system prompt, assembled by the AI Cell context module from these instructions, this layer and the tables."""

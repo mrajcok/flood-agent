@@ -55,6 +55,9 @@ On the **Settings** page (linked next to Sign out) a User can keep one Public Ke
 downloaded encrypted for: an age key (`age1…`), or an OpenSSH `ssh-ed25519` or `ssh-rsa` (2048 to 4096 bits) Public Key,
 pasted or uploaded as a `.pub` file. Private keys are refused.
 
+**Remember me** on the sign-in page keeps the User name (not the password or the session) in that browser for a year,
+fills it in next time and puts the cursor in the password box. Signing in with it unticked forgets the name.
+
 A session ends after `SESSION_IDLE_TIMEOUT_HOURS` without a request, on Sign out, or when the app restarts.
 Sessions are held in memory, so run one process. The session cookie is Secure, so over a network serve the app
 through HTTPS (`flood-agent-dev` turns the flag off for plain http). A request that changes something must come

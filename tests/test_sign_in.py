@@ -153,6 +153,34 @@ def test_a_wrong_password_and_an_unknown_name_get_the_same_message_and_a_log_lin
     assert password not in line + response.text
 
 
+# --- remember me -------------------------------------------------------------------------------------
+
+
+def test_remember_me_fills_in_the_user_name_after_signing_out(client):
+    sign_in(client, remember="true")
+    client.post("/sign-out")
+
+    form = client.get("/sign-in").text
+
+    assert f'name="name" value="{TEST_USER}"' in form and " checked" in form
+    assert not signed_in(client)  # the name is remembered, not the session
+
+
+def test_signing_in_without_remember_me_forgets_the_user_name(client):
+    sign_in(client, remember="true")
+    sign_in(client)
+
+    form = client.get("/sign-in").text
+
+    assert 'name="name" value=""' in form and " checked" not in form
+
+
+def test_a_failed_sign_in_remembers_nothing_and_keeps_the_box_ticked(client):
+    response = sign_in(client, password="wrong guess", remember="true")
+
+    assert "set-cookie" not in response.headers and " checked" in response.text
+
+
 # --- how a session ends ------------------------------------------------------------------------------
 
 

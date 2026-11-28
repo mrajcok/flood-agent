@@ -19,6 +19,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from flood_agent.users import PasswordHash
 
 COOKIE = "canopy_session"
+REMEMBER_COOKIE = "canopy_user"  # the User name to fill in on the sign-in page
+REMEMBER_S = 365 * 24 * 3600
 SIGN_IN_PATH, SIGN_OUT_PATH = "/sign-in", "/sign-out"
 STATIC_PREFIX = "/static/"
 WRONG = "User name or password is wrong"
@@ -155,23 +157,30 @@ def install(app: FastAPI, config: SignInConfig, clock: Callable[[], int], templa
     # Checked for an unknown name, so that it takes as long as a wrong password.
     decoy = next(iter(config.users.values())).decoy()
     cookie = {"path": "/", "httponly": True, "samesite": "lax", "secure": config.cookie_secure}
+    remember_cookie = {**cookie, "path": SIGN_IN_PATH}
 
-    def page(request: Request, next_path: str, name: str = "", error: str = ""):
-        return templates.TemplateResponse(
-            request, "sign_in.html", {"next": next_path, "name": name, "error": error}, 401 if error else 200)
+    def page(request: Request, next_path: str, name: str, remember: bool, error: str = ""):
+        context = {"next": next_path, "name": name, "remember": remember, "error": error}
+        return templates.TemplateResponse(request, "sign_in.html", context, 401 if error else 200)
 
     @app.get(SIGN_IN_PATH)
     def sign_in_page(request: Request, next: str = ""):
-        return page(request, next)
+        name = request.cookies.get(REMEMBER_COOKIE, "")
+        return page(request, next, name, bool(name))
 
     @app.post(SIGN_IN_PATH)
-    def sign_in(request: Request, name: str = Form(""), password: str = Form(""), next: str = Form("")):
+    def sign_in(request: Request, name: str = Form(""), password: str = Form(""), remember: bool = Form(False),
+                next: str = Form("")):
         known = config.users.get(name)
         if not (known or decoy).verify(password) or known is None:
             log.warning("Failed sign-in for User %r", name)
-            return page(request, next, name, WRONG)
+            return page(request, next, name, remember, WRONG)
         response = RedirectResponse(_local_path(next), 303)
         response.set_cookie(COOKIE, sessions.start(name), **cookie)
+        if remember:
+            response.set_cookie(REMEMBER_COOKIE, name, max_age=REMEMBER_S, **remember_cookie)
+        elif REMEMBER_COOKIE in request.cookies:
+            response.delete_cookie(REMEMBER_COOKIE, **remember_cookie)
         return response
 
     @app.post(SIGN_OUT_PATH)

@@ -15,3 +15,18 @@ def test_signing_in_shows_the_users_name_and_sign_out_goes_back_to_sign_in(live_
 
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_label("Password")).to_be_visible()
+
+
+def test_the_focus_starts_on_the_user_name_and_on_the_password_once_the_name_is_remembered(live_page):
+    page = live_page(signed_in=False)
+    expect(page.get_by_label("User name")).to_be_focused()
+
+    page.get_by_label("User name").fill(TEST_USER)
+    page.get_by_label("Password").fill(TEST_PASSWORD)
+    page.get_by_label("Remember me").check()
+    page.get_by_role("button", name="Sign in").click()
+    page.get_by_role("button", name="Sign out").click()
+
+    expect(page.get_by_label("User name")).to_have_value(TEST_USER)
+    expect(page.get_by_label("Remember me")).to_be_checked()
+    expect(page.get_by_label("Password")).to_be_focused()

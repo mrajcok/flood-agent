@@ -1,7 +1,7 @@
 # work items
 - ability to share a copy of a notebook with another user
   - Export / Import of a notebook as JSON.
-- if a user types in IP addresses or IMSIs or ... replace them with dummy values so the LLM never sees them, then have the agent replace them with the real values in any LLM-generated SQL. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
+- if a user types in IP addresses or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
 - AI cell: add a toggle (off by default) for prompt results/answers to go to the LLM. Are there cases we want the LLM to see the data? What if the data is sensitive? Maybe based on the table that was queried we might block this operation. I think we need a systems engineer to weigh in on this. This will likely get solved with the Chris H. project.
   - should the sql cell should also have a "Send (query or results?) to AI" checkbox and be ticked by default?
 - Run all / Run all below. This is the start of the workflow idea, and #106 ruled it out.

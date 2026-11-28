@@ -18,12 +18,17 @@
     {# One flat list of cells. The models and the busy flag are the scope every cell reads; `empty` is whether there are none. #}
     <div id="cells" data-notebook-id="{{ notebook_id }}"
          x-data="{ models: {{ models | tojson | forceescape }}, busy: false, empty: {{ (not cells) | tojson }}, staleIds: {{ stale_ids | tojson | forceescape }},
+                   inheritedScopes: {},  /* until re-read, each cell goes by what it was served with */
                    async refreshStale() {
-                     /* Which AI Cells are stale can change whenever a cell does: ask the server. */
-                     try {
-                       const r = await fetch('/n/{{ notebook_id }}/stale');
-                       if (r.ok) this.staleIds = await r.json();
-                     } catch (e) {}
+                     /* Which AI Cells are stale, and what each inherits of the Semantic Layer scope, can change
+                        whenever a cell does: ask the server. */
+                     const reread = async (what, into) => {
+                       try {
+                         const r = await fetch('/n/{{ notebook_id }}/' + what);
+                         if (r.ok) this[into] = await r.json();
+                       } catch (e) {}
+                     };
+                     await Promise.all([reread('stale', 'staleIds'), reread('inherited-scope', 'inheritedScopes')]);
                    },
                    squash(text) { return String(text).split(/\s+/).filter(Boolean).join(' '); },  /* spacing alone is not an edit */
                    placed(e) {

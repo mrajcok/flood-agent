@@ -58,7 +58,7 @@ async def test_a_run_records_what_ran_settings_status_answer_and_trace(make_agen
     assert any(isinstance(e, TraceReady) for e in events)
     r = run_of(agent, nb, 0)
     assert r["status"] == "ok" and r["prompt"] == "hi"
-    assert r["settings"] == {"model": "no-model", "effort": None, "max_rows": 77}
+    assert r["settings"] == {"model": "no-model", "effort": None, "max_rows": 77, "scope": []}
     assert r["started_at"] <= r["finished_at"]
     assert [m["content"] for m in r["messages"]] == ["hi", "Hello."]
     assert r["trace"]["entries"][0]["kind"] == "llm_step"

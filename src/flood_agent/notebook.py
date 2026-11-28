@@ -63,11 +63,13 @@ TITLE_LENGTH = 60
 @dataclass(frozen=True)
 class PageCell:
     """A Cell as the page shows it. `run` is its latest Run's record (number, status, times, error, result, trace),
-    None if it has not run."""
+    None if it has not run. `inherited` is the Semantic Layer scope an AI Cell inherits: each table added above it,
+    with the run number of the Cell that added it (empty for other kinds)."""
 
     cell: Cell
     run: dict | None
     stale: bool
+    inherited: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -136,22 +138,29 @@ class Notebooks:
         """The Notebook as its page shows it: its title and its typed Cells in order, each with its latest Run and
         whether it is Stale."""
         cells = self._known_notebook(notebook_id)
-        return NotebookPage(notebook_id, self._store.title_of(notebook_id),
-                            tuple(PageCell(self._typed(c), c["run"], stale) for c, stale in _with_stale(cells)))
+        return NotebookPage(notebook_id, self._store.title_of(notebook_id), tuple(
+            PageCell(self._typed(c), c["run"], stale, _inherited(c, cells[:i]))
+            for i, (c, stale) in enumerate(_with_stale(cells))))
 
     def stale_ids(self, notebook_id: str) -> list[str]:
         """The ids of the Notebook's Stale Cells, in order: `notebook_page(...).stale_ids`, without typing the Cells."""
         return [c["id"] for c, stale in _with_stale(self._known_notebook(notebook_id)) if stale]
 
+    def inherited_scopes(self, notebook_id: str) -> dict[str, dict[str, int]]:
+        """Each AI Cell's inherited Semantic Layer scope: `PageCell.inherited`, without typing the Cells."""
+        cells = self._known_notebook(notebook_id)
+        return {c["id"]: _inherited(c, cells[:i]) for i, c in enumerate(cells) if c["kind"] == AI}
+
     def page_cell(self, notebook_id: str, cell_id: str) -> "PageCell":
-        """One Cell as the page shows it: typed, with its latest Run and whether it is Stale. Stale is worked out from
-        the Cell and the Cells above it only, and agrees with `notebook_page`."""
+        """One Cell as the page shows it: typed, with its latest Run, whether it is Stale and what it inherits. Those
+        two are worked out from the Cell and the Cells above it only, and agree with `notebook_page`."""
         cells = self._known_notebook(notebook_id)
         index = next((i for i, c in enumerate(cells) if c["id"] == cell_id), None)
         if index is None:
             raise UnknownCell(cell_id)
         row = cells[index]
-        return PageCell(self._typed(row), row["run"], ai_cell_context.is_stale(row, cells[:index]))
+        above = cells[:index]
+        return PageCell(self._typed(row), row["run"], ai_cell_context.is_stale(row, above), _inherited(row, above))
 
     def run_transcript(self, notebook_id: str, cell_id: str) -> list[dict]:
         """The transcript of the Cell's latest Run (its messages and Displays, in order); empty if it has not run."""
@@ -382,6 +391,10 @@ class Notebooks:
 def _with_stale(cells: list[dict]) -> list[tuple[dict, bool]]:
     """Each stored Cell with whether it is Stale, worked out from it and the Cells above it."""
     return [(c, ai_cell_context.is_stale(c, cells[:i])) for i, c in enumerate(cells)]
+
+
+def _inherited(cell: dict, above: list[dict]) -> dict[str, int]:
+    return ai_cell_context.inherited_scope(above) if cell["kind"] == AI else {}
 
 
 def _counts(tables: list) -> dict:

@@ -43,6 +43,7 @@ from flood_agent.model_choices import NO_MODEL
 from flood_agent.notebook import COUNT_KIND, NotebookBusy, PageCell, TablesChoice, UnknownCell, UnknownNotebook
 from flood_agent.public_keys import KeyRefused, parse_public_key
 from flood_agent.queries import InvalidSort, QueryFailed, QueryRejected
+from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.show_commands import SHOW_COMMANDS
 from flood_agent.sign_in import SignInConfig
 from flood_agent.table_replacement import RefreshInProgress
@@ -73,12 +74,15 @@ def _sse(event: str, data: str) -> str:
 
 
 class DraftForm(BaseModel):
-    """What an AI or SQL Cell's form posts, as typed: an AI Cell's prompt, model and Effort; a SQL Cell's query,
-    command and table; either's row cap. Each is "" when not posted."""
+    """What an AI or SQL Cell's form posts, as typed: an AI Cell's prompt, model, Effort, ticked Semantic Layer scope
+    boxes and whether the user has changed them by hand; a SQL Cell's query, command and table; either's row cap. Each
+    is "" (no box ticked) when not posted."""
 
     prompt: str = ""
     model: str = ""
     effort: str = ""
+    scope: list[str] = []
+    scope_manual: str = ""
     max_rows: str = ""
     sql: str = ""
     command: str = ""
@@ -130,6 +134,8 @@ def live_event_sse(ev, key: str, live: LiveCounter, refreshable_counts: bool = T
         live.call = ev.number
         return _sse("live-step", TEMPLATES.get_template("live_step.html").render(number=ev.number, key=key).strip())
     if isinstance(ev, TraceLive):
+        if not live.call:  # before the first LLM call there is no section to put it in; the finished Trace has it
+            return None
         entry_html = TEMPLATES.get_template("trace_entry.html").render(e=ev.entry, step=live.call).strip()
         oob = f'<div hx-swap-oob="beforeend:#live-body-{key}-{live.call}">{entry_html}</div>'
         if ev.entry["kind"] == "llm_step":  # the call is over: its summary line gets the figures
@@ -324,15 +330,27 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             view["running"] = view["polling"] = True  # opened mid-run: nothing streams to this page, so it re-fetches
         return view
 
-    def ai_view(space: UserSpace, cell: AiCell, run: dict | None, starting: bool, stale: bool) -> dict:
-        s = cell.run_settings
+    def ran_label(layer: SemanticLayer, ran: AiRunSettings) -> str:
+        """The settings an AI Cell's Run ran with, as its Trace line says them: the chip's, then the tables ticked for
+        its Semantic Layer scope, if any."""
+        label = settings_label(ran.model, ran.effort, ran.max_rows)
+        ticked = ", ".join(layer.label(t) for t in layer.in_order(ran.scope))
+        return f"{label} · Semantic layer: {ticked}" if ticked else label
+
+    def ai_view(space: UserSpace, cell: AiCell, run: dict | None, starting: bool, stale: bool,
+                inherited: dict[str, int]) -> dict:
+        s, layer = cell.run_settings, space.semantic_layer
         view = runnable_view(cell, run, starting, stale, s.model, s.effort or "", kind=AI, prompt=cell.prompt)
+        view["scope"] = list(layer.in_order(s.scope))
+        view["scope_manual"] = cell.draft.scope_manual
+        view["inherited"] = inherited
+        view["scope_boxes"] = [{"table": t, "label": layer.label(t)} for t in layer.table_names()]
         if starting or run is None or cell.run is None:
             return view
         view["output"] = output_items(space, cell)
         ran = cell.run.settings
         view["ran"] = {"prompt": cell.run.prompt, "model": ran.model, "effort": ran.effort or "",
-                       "max_rows": ran.max_rows}
+                       "max_rows": ran.max_rows, "scope": list(layer.in_order(ran.scope))}
         if not view["running"]:
             view["earlier_tables"] = [
                 {"name": t.name, "settings_url": _table_display_urls(t.name)["settings_url"]}
@@ -340,7 +358,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         trace = run["trace"]
         view["footer"] = {
             "started_at_ms": run["started_at"], "ran_utc": time.strftime("%H:%M UTC", time.gmtime(run["started_at"] / 1000)),
-            "settings": settings_label(ran.model, ran.effort, ran.max_rows),
+            "settings": ran_label(layer, ran),
             "stopped": run["status"] == "stopped", "failed": run["status"] == "failed", "error": run["error"], "trace": trace,
             "calls": trace["totals"]["llm_steps"] if trace else None,
             "cost": trace["totals"]["cost"] if trace else None,
@@ -370,7 +388,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if isinstance(cell, MarkdownCell):
             return markdown_view(space, cell)
         if isinstance(cell, AiCell):
-            return ai_view(space, cell, shown.run, starting, shown.stale)
+            return ai_view(space, cell, shown.run, starting, shown.stale, shown.inherited)
         return sql_view(space, cell, shown.run, starting, shown.stale)
 
     def cell_html(space: UserSpace, notebook_id: str, cell_id: str, template: str, starting: bool = False) -> str:
@@ -378,15 +396,20 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         return TEMPLATES.get_template(template).render(
             cell=cell_view(space, shown, starting), notebook_id=notebook_id, **model_picker())
 
-    def posted_draft(cell: AiCell | SqlCell, form: DraftForm) -> AiDraft | SqlDraft:
-        """The typed Draft an AI or SQL Cell's form posted (422 for a model, Effort, row cap or command it can't have)."""
+    def posted_draft(layer: SemanticLayer, cell: AiCell | SqlCell, form: DraftForm) -> AiDraft | SqlDraft:
+        """The typed Draft an AI or SQL Cell's form posted (422 for a model, Effort, row cap, table or command it
+        can't have)."""
         max_rows = _parse_max_rows(form.max_rows)
         if isinstance(cell, SqlCell):
             if form.command and form.command not in SHOW_COMMANDS:
                 raise HTTPException(422, f"unknown command {form.command!r}")
             return SqlDraft(form.sql, SqlRunSettings(max_rows, form.command), form.table.strip())
         chosen = model_choice(form.model)
-        return AiDraft(form.prompt, AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows))
+        unknown = set(form.scope) - set(layer.table_names())
+        if unknown:
+            raise HTTPException(422, f"unknown table {min(unknown)!r}")
+        settings = AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows, layer.in_order(form.scope))
+        return AiDraft(form.prompt, settings, bool(form.scope_manual))
 
     def new_notebook(space: UserSpace) -> str:
         notebook_id = space.notebooks.create_notebook()
@@ -439,6 +462,12 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     def stale_cells(space: Space, notebook_id: str) -> list[str]:
         """The ids of the notebook's stale AI Cells: the page re-reads them after anything that can change one."""
         return space.notebooks.stale_ids(notebook_id)
+
+    @app.get("/n/{notebook_id}/inherited-scope")
+    def inherited_scope(space: Space, notebook_id: str) -> dict[str, dict[str, int]]:
+        """What each AI Cell inherits of the Semantic Layer scope (table: run number of the Cell that added it): the
+        page re-reads it when it re-reads the stale Cells. It saves no Draft."""
+        return space.notebooks.inherited_scopes(notebook_id)
 
     @app.post("/n/{notebook_id}/cells", response_class=HTMLResponse)
     def add_cell(space: Space, notebook_id: str, kind: str = Form(AI), after: str | None = Form(None), at: str = Form(""),
@@ -498,7 +527,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         cell = space.notebooks.cell(notebook_id, cell_id)
         if isinstance(cell, MarkdownCell):
             raise HTTPException(422, "a Markdown Cell's Draft is saved as Markdown")
-        space.notebooks.save_draft(notebook_id, cell_id, posted_draft(cell, form))
+        space.notebooks.save_draft(notebook_id, cell_id, posted_draft(space.semantic_layer, cell, form))
 
     @app.post("/n/{notebook_id}/cells/{cell_id}/markdown", status_code=204)
     def save_markdown(space: Space, notebook_id: str, cell_id: str, text: str = Form(""), send_to_ai: str = Form("")):
@@ -521,7 +550,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         cell = space.notebooks.cell(notebook_id, cell_id)
         if isinstance(cell, MarkdownCell):
             raise HTTPException(422, "only AI and SQL Cells run")
-        draft = posted_draft(cell, form)
+        draft = posted_draft(space.semantic_layer, cell, form)
         space.notebooks.save_draft(notebook_id, cell_id, draft)
         reason = replace(cell, draft=draft).cannot_run()
         if reason is not None:

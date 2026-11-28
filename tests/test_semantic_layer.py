@@ -34,12 +34,15 @@ def test_a_restricted_that_is_not_a_boolean_is_refused(tmp_path):
         SemanticLayer(layer)
 
 
-def test_the_system_prompt_says_what_a_restricted_column_means_and_which_columns_are():
-    prompt = " ".join(SemanticLayer(REAL).system_prompt().split())
+def test_the_system_prompt_says_what_a_restricted_column_means_and_an_addition_marks_which_columns_are():
+    layer = SemanticLayer(REAL)
+    prompt = " ".join(layer.system_prompt().split())
     assert ("Columns marked restricted identify a Subscriber or device. The result of any query that reads a table with "
             "such a column, even without selecting it, and anything queried from that result, can only be downloaded "
             "encrypted.") in prompt
-    assert "restricted: true" in prompt
+    assert "restricted: true" not in prompt
+    assert "restricted: true" in layer.addition(["diameter"], [])
+    assert "restricted: true" not in layer.addition(["flows", "dns_metadata"], [])
 
 
 LABELLED = """\
@@ -121,6 +124,23 @@ metrics:
     assert layer.metrics_section([]) == ""
 
 
+def test_an_addition_is_each_new_tables_section_then_the_metrics_now_complete(tmp_path):
+    layer = labelled(tmp_path)
+    assert layer.addition(["flows"], []) == layer.table_section("flows") + layer.metrics_section(["rate"])
+    assert layer.addition(["dns"], []) == layer.table_section("dns")  # `both` waits for flows
+
+
+def test_a_join_metric_comes_with_the_last_of_its_tables_and_only_then(tmp_path):
+    layer = labelled(tmp_path)
+    assert layer.addition(["dns"], ["flows"]) == layer.table_section("dns") + layer.metrics_section(["both"])
+    assert layer.addition(["dns", "flows"], []) == (  # in the order described, whatever order asked
+        layer.table_section("flows") + layer.table_section("dns") + layer.metrics_section(["rate", "both"]))
+
+
+def test_tables_are_put_in_the_order_described_without_repeats_or_unknown_names(tmp_path):
+    assert labelled(tmp_path).in_order(["dns", "nope", "flows", "dns"]) == ("flows", "dns")
+
+
 def test_the_shipped_join_metrics_report_both_of_their_tables():
     assert SemanticLayer(REAL).metric_tables() == {
         "bits_per_second": ("flows",), "packets_per_second": ("flows",), "top_talkers": ("flows",),
@@ -133,13 +153,6 @@ def test_the_shipped_join_metrics_report_both_of_their_tables():
 def test_a_metric_that_does_not_name_described_tables_is_refused(tmp_path, tables):
     with pytest.raises(ValueError, match="metric 'rate'"):
         labelled(tmp_path, LABELLED.replace("    tables: [flows]\n", tables))
-
-
-def test_the_whole_layer_renders_as_the_shared_part_then_every_table_section_then_every_metric(tmp_path):
-    layer = labelled(tmp_path)
-    assert layer.render() == (
-        layer.shared_part() + layer.table_section("flows") + layer.table_section("dns")
-        + layer.metrics_section(["rate", "both"]))
 
 
 def test_the_pieces_together_carry_everything_in_the_shipped_layer():
@@ -166,7 +179,7 @@ def test_a_table_has_a_label_and_keywords_some_of_them_whole_word(tmp_path):
 
 def test_no_label_or_keyword_is_ever_rendered(tmp_path):
     layer = labelled(tmp_path)
-    for text in (layer.render(), layer.system_prompt()):
+    for text in (layer.system_prompt(), layer.addition(["flows", "dns"], [])):
         for hidden in ("Label-Flows", "kw-netflow", "kw-gx", "label:", "keywords:", "whole_word"):
             assert hidden not in text
 

@@ -518,10 +518,10 @@ def notebook_parts(tmp_path, telemetry_db, semantic_layer_path):
 
 def add_ai_cell(agent: Agent, notebook_id: str, prompt: str = "", model: str | None = None,
                 effort: str | None = None, max_rows: int = DEFAULT_MAX_ROWS, after: str | None = None,
-                position: Position | None = None) -> str:
+                position: Position | None = None, scope: tuple[str, ...] = ()) -> str:
     """Add an AI Cell (after `after`, else at `position`, else at the end) whose Draft holds this prompt and these
-    settings (the default model when `model` is None)."""
-    settings = AiRunSettings(model or agent.config.choices.default_model, effort, max_rows)
+    settings (the default model when `model` is None), with the tables `scope` ticked."""
+    settings = AiRunSettings(model or agent.config.choices.default_model, effort, max_rows, scope)
     return agent.notebooks.add_cell(notebook_id, AI, position or ("after" if after else "end"), after,
                                     draft=AiDraft(prompt, settings))
 

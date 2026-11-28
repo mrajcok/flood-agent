@@ -1,9 +1,10 @@
 """AI Cell Runs: everything an AI Cell's Run does, from starting the Run down.
 
-A Run sends the LLM the system prompt, the AI Cell context above the Cell and its prompt, then runs the LLM step
-loop: each step's text is streamed, its tool calls are run on the MCP server, and their outcomes become Result
-Tables, Displays and Count Displays. Values in a reply the LLM was never sent are flagged. The loop ends with an
-answer, a give-up or step-limit notice, a stop (the user's, or the stream dropped), or a failure.
+A Run sends the LLM the system prompt, the AI Cell context above the Cell, the Semantic Layer addition for the tables
+ticked on it that it does not inherit, and its prompt, then runs the LLM step loop: each step's text is streamed, its
+tool calls are run on the MCP server, and their outcomes become Result Tables, Displays and Count Displays. Values in a
+reply the LLM was never sent are flagged. The loop ends with an answer, a give-up or step-limit notice, a stop (the
+user's, or the stream dropped), or a failure.
 
 It records the Run in the NotebookStore (its messages, Displays and Trace) and its Result Tables in the Table
 Catalog against the Cell and Run.
@@ -102,6 +103,8 @@ class _ActiveRun:
     model: str
     effort: str | None
     max_rows: int
+    inherited: tuple[str, ...]  # the Semantic Layer scope from the Cells above
+    adds: tuple[str, ...]  # the tables ticked on the Cell that it does not inherit: added before its prompt
 
 
 RUN_CRASHED = "The Run did not finish."  # a failed Run's reason when its task crashed without closing it
@@ -158,9 +161,10 @@ class AiCellRuns:
         """Run an AI Cell with what its Draft holds and stream its events.
 
         It is sent the system prompt, then the AI Cells above it in order (each as its latest Run stored it:
-        prompt, answer, tool calls and results), then its own prompt; cells below are never sent. Its Run
-        replaces the cell's earlier one. If the stream is abandoned (the client left), the Run is stopped as
-        the user's stop does (what it had streamed is kept) and waited for. RuntimeError after `aclose`."""
+        prompt, answer, tool calls and results), then the Semantic Layer addition for the tables it adds to the scope,
+        if any, then its own prompt; cells below are never sent. Its Run replaces the cell's earlier one. If the
+        stream is abandoned (the client left), the Run is stopped as the user's stop does (what it had streamed is
+        kept) and waited for. RuntimeError after `aclose`."""
         if self._closed:
             raise RuntimeError("AI Cell Runs are closed")
         if not self._started():  # before the Run is recorded
@@ -203,8 +207,10 @@ class AiCellRuns:
             return ai_cell_context.listed_result_tables(above, cell_id, run_id, self.tables.tables_of_run)
 
         queue = _RunQueue()
+        inherited = tuple(context.inherited)
+        adds = tuple(t for t in self.semantic_layer.in_order(settings.scope) if t not in context.inherited)
         active = _ActiveRun(run, prompt, prompt_tables, session_id, queue, settings.model, settings.effort,
-                            settings.max_rows)
+                            settings.max_rows, inherited, adds)
         task = asyncio.create_task(self._produce(history, active))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -231,8 +237,9 @@ class AiCellRuns:
 
     async def _produce(self, history: list[dict], active: _ActiveRun):
         try:
+            addition = self._record_addition(history, active)
             self._record(history, active.cell_run, {"role": "user", "content": active.prompt})
-            await self._run_llm_steps(history, active)
+            await self._run_llm_steps(history, active, addition)
             await active.queue.put(TurnEnd())
         except asyncio.CancelledError:
             raise
@@ -259,10 +266,21 @@ class AiCellRuns:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _run_llm_steps(self, history: list[dict], active: _ActiveRun):
+    def _record_addition(self, history: list[dict], active: _ActiveRun) -> dict | None:
+        """Add the Run's new tables to the conversation as one user message holding their part of the Semantic Layer.
+        Returns the Trace entry saying so, or None if the Run adds none."""
+        if not active.adds:
+            return None
+        text = self.semantic_layer.addition(active.adds, active.inherited)
+        message = ai_cell_context.semantic_layer_note(active.adds, text)
+        self._record(history, active.cell_run, {"role": "user", "content": message}, active.adds)
+        return {"tables": list(active.adds), "labels": [self.semantic_layer.label(t) for t in active.adds],
+                "message": message}
+
+    async def _run_llm_steps(self, history: list[dict], active: _ActiveRun, addition: dict | None):
         """The one path a Run's LLM steps run through: `history` (already ending in the user's message, extended
-        in place), and `active`, the Run being produced. Its messages, Displays and Trace are stored with its
-        CellRun, and its Result Tables recorded against it.
+        in place), `active`, the Run being produced, and its Semantic Layer addition's Trace entry, if it made one.
+        Its messages, Displays and Trace are stored with its CellRun, and its Result Tables recorded against it.
 
         It closes the Run with how the loop ended, then streams the finished Trace: ok (an answer, including a
         give-up or step-limit notice), stopped (the user's stop, the client leaving or the app closing), or failed
@@ -270,6 +288,8 @@ class AiCellRuns:
         run, queue = active.cell_run, active.queue
         trace = TraceBuilder(active.model, on_add=lambda entry: queue.put_nowait(TraceLive(entry)))
         live = _LiveStep()
+        if addition:
+            trace.add("scope_added", **addition)
         status: RunStatus = "ok"
         error: str | None = None
         try:
@@ -284,9 +304,9 @@ class AiCellRuns:
         self._store.finish_run(run.run_id, status, error)
         await queue.put(TraceReady(finished))
 
-    def _record(self, history: list[dict], run: CellRun, message: dict) -> None:
+    def _record(self, history: list[dict], run: CellRun, message: dict, adds: tuple[str, ...] = ()) -> None:
         history.append(message)
-        self._store.add_message(run.run_id, message)
+        self._store.add_message(run.run_id, message, adds)
 
     def _save_trace(self, run: CellRun, trace: dict) -> None:
         self._store.save_trace(run.run_id, trace, context_tokens(trace))

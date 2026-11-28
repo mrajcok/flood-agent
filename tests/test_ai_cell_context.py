@@ -15,7 +15,8 @@ GOLDEN = json.loads((Path(__file__).parent / "ai_cell_context_golden.json").read
 
 
 def _run(id, status="ok", messages=(), fp="x", error=None):
-    return {"id": id, "status": status, "messages": list(messages), "context_fingerprint": fp, "error": error}
+    return {"id": id, "status": status, "messages": list(messages), "context_fingerprint": fp, "error": error,
+            "number": 1, "added_tables": []}
 
 
 def _cell(id, kind, draft=None, run=None):

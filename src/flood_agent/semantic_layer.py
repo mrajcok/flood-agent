@@ -1,9 +1,9 @@
-"""The Semantic Layer: a hand-authored YAML file rendered into the system prompt.
+"""The Semantic Layer: a hand-authored YAML file the LLM writes its queries against.
 
 It renders as separate pieces, so that a table's own part can be sent apart from what every table shares: the shared
-part (`shared_part`), a section per table (`table_section`) and the metrics (`metrics_section`), each of which knows
-the tables it reads (`metric_tables`). `render` is all of them. A table's `label` and `keywords` are the page's alone
-and are in none of them."""
+part (`shared_part`), which is in the system prompt, and what adds tables to a conversation (`addition`): a section per
+table (`table_section`) and the metrics (`metrics_section`), each of which knows the tables it reads
+(`metric_tables`). A table's `label` and `keywords` are the page's alone and are in none of them."""
 
 import sys
 from dataclasses import dataclass
@@ -20,8 +20,12 @@ if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
 
 SYSTEM_INSTRUCTIONS = """\
 You help analysts explore network telemetry (flow records, DNS response metadata and Diameter
-signaling) by writing SQL. You never see any data: only the Semantic Layer below and Query
+signaling) by writing SQL. You never see any data: only the Semantic Layer and Query
 Metadata (column names, types, row counts). Rules:
+- The Semantic Layer below holds only what every Telemetry table shares, with one line naming each
+  table. A table's own schema (its columns, enums and the metrics that read it) arrives in a
+  `[Semantic Layer: <tables>]` message or from add_to_scope. A table must be in the conversation
+  before you query it.
 - Use run_query to create a Result Table from a single SELECT. It returns only metadata.
 - To get just a count (how many rows match?) call run_count_query with a SELECT COUNT(...)
   query. It returns the number to you, with no Result Table, and you may state it, written
@@ -62,9 +66,10 @@ Metadata (column names, types, row counts). Rules:
   You cannot know them: do not guess, estimate or recall them. Point the user to the
   table or chart instead. Any IP address or large number in your reply that is not in the
   user's messages, the Semantic Layer or Query Metadata, or a run_count_query count is flagged to the user as unverified.
-- Some user messages are labelled. "[Markdown note] ..." is a note the user wrote in the notebook.
-  Other labelled messages report queries the user ran themselves, without you. Treat all of them
-  as the user's own words and work. You may state a row count, a count query's number and the
+- Some user messages are labelled. "[Semantic Layer: <tables>] ..." is sent by the notebook: the part
+  of the Semantic Layer for those tables. "[Markdown note] ..." is a note the user wrote in the
+  notebook. Other labelled messages report queries the user ran themselves, without you. Treat
+  notes and those reports as the user's own words and work. You may state a row count, a count query's number and the
   rows of a SHOW or DESCRIBE result that such a message gives you. You were never sent any other
   values from those queries, so do not state any.
 - Filter time ranges on the Time Key column (etime), never on stime.
@@ -224,11 +229,21 @@ class SemanticLayer:
         metrics = {n: {k: v for k, v in self.data["metrics"][n].items() if k != "tables"} for n in names}
         return _yaml({"metrics": metrics}) if metrics else ""
 
-    def render(self) -> str:
-        """The whole Semantic Layer: the shared part, every table's section, then every metric."""
-        sections = "".join(self.table_section(table) for table in self.table_names())
-        return f"{self.shared_part()}{sections}{self.metrics_section(self.metric_tables())}"
+    def in_order(self, tables: Iterable[str]) -> tuple[str, ...]:
+        """Those of `tables` described here, each once, in the order described: how a scope is kept."""
+        wanted = set(tables)
+        return tuple(t for t in self.table_names() if t in wanted)
+
+    def addition(self, new: Iterable[str], in_scope: Iterable[str]) -> str:
+        """What a conversation that has the tables `in_scope` is sent to add the tables `new` (none of them in scope
+        yet): each new table's section, then every metric whose tables are all in scope only now."""
+        added, before = self.in_order(new), set(in_scope)
+        after = before | set(added)
+        completed = [name for name, reads in self.metric_tables().items()
+                     if set(reads) <= after and not set(reads) <= before]
+        return "".join(self.table_section(t) for t in added) + self.metrics_section(completed)
 
     def system_prompt(self, result_tables: "list[Table] | None" = None) -> str:
-        """The system prompt, assembled by the AI Cell context module from these instructions, this layer and the tables."""
-        return SystemPrompt.build(SYSTEM_INSTRUCTIONS, self.render(), result_tables or []).render()
+        """The system prompt, assembled by the AI Cell context module from these instructions, the shared part of this
+        layer and the tables. No table's own part is in it, so it is the same whatever a Cell's scope (ADR 0007)."""
+        return SystemPrompt.build(SYSTEM_INSTRUCTIONS, self.shared_part(), result_tables or []).render()

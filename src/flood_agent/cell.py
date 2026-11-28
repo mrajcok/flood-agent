@@ -39,25 +39,30 @@ class AiRunSettings:
     model: str
     effort: str | None
     max_rows: int
+    scope: tuple[str, ...] = ()
+    """The Telemetry tables ticked on the Cell for its Semantic Layer scope (not those it inherits from the Cells
+    above), in the order the Semantic Layer describes them (`SemanticLayer.in_order`)."""
 
     @classmethod
     def from_stored(cls, s: dict) -> "AiRunSettings":
         """From the settings a Run recorded (see `stored`)."""
-        return cls(s["model"], s.get("effort"), s["max_rows"])
+        return cls(s["model"], s.get("effort"), s["max_rows"], tuple(s.get("scope") or ()))
 
     def stored(self) -> dict:
         """As a Run records them (a stored format: keep its keys)."""
-        return {"model": self.model, "effort": self.effort, "max_rows": self.max_rows}
+        return {"model": self.model, "effort": self.effort, "max_rows": self.max_rows, "scope": list(self.scope)}
 
 
 @dataclass(frozen=True)
 class AiDraft:
     prompt: str
     settings: AiRunSettings
+    scope_manual: bool = False
+    """The user has ticked or unticked a scope box by hand. Not a Run setting: it never makes a Cell edited."""
 
     def stored(self) -> dict:
         """As Notebook storage keeps it (a stored format: keep its keys)."""
-        return {"prompt": self.prompt, **self.settings.stored()}
+        return {"prompt": self.prompt, **self.settings.stored(), "scope_manual": self.scope_manual}
 
 
 @dataclass(frozen=True)
@@ -213,9 +218,10 @@ def typed_cell(row: dict, default_model: str) -> Cell:
     draft, run = row["draft"], row["run"]
     if row["kind"] == AI:
         settings = AiRunSettings(draft.get("model") or default_model, draft.get("effort"),
-                                 draft.get("max_rows") or DEFAULT_MAX_ROWS)
+                                 draft.get("max_rows") or DEFAULT_MAX_ROWS, tuple(draft.get("scope") or ()))
         latest = LatestAiRun(run["id"], run["prompt"], AiRunSettings.from_stored(run["settings"])) if run else None
-        return AiCell(row["id"], row["notebook_id"], AiDraft(draft.get("prompt", ""), settings), latest)
+        ai_draft = AiDraft(draft.get("prompt", ""), settings, bool(draft.get("scope_manual")))
+        return AiCell(row["id"], row["notebook_id"], ai_draft, latest)
     if row["kind"] == SQL:
         settings = SqlRunSettings(draft.get("max_rows") or DEFAULT_MAX_ROWS, draft.get("command") or "")
         latest_sql = LatestSqlRun(run["id"], run["prompt"], SqlRunSettings.from_stored(run["settings"])) if run else None
@@ -269,14 +275,15 @@ def starting_ai_draft(
 ) -> AiDraft:
     """What a new AI Cell starts with, given the settings last Run for an AI Cell (None: no earlier Run): those
     settings if that model `can_use` here (e.g. it has an API key), else the default model. Its Effort is the last
-    one if the model offers it (`efforts_of`, None when nothing is known of the model), else the model's default."""
+    one if the model offers it (`efforts_of`, None when nothing is known of the model), else the model's default.
+    The Semantic Layer scope is not carried over: nothing is ticked."""
     if last is None:
         last = AiRunSettings(default_model, None, DEFAULT_MAX_ROWS)
     elif not can_use(last.model):
         last = AiRunSettings(default_model, None, last.max_rows)
     known = efforts_of(last.model)
     effort = None if known is None else last.effort if last.effort in known.efforts else known.default_effort
-    return AiDraft("", replace(last, effort=effort))
+    return AiDraft("", replace(last, effort=effort, scope=()))
 
 
 def starting_sql_draft(last: SqlRunSettings | None) -> SqlDraft:

@@ -1,5 +1,5 @@
 # work items
-- in SQL cell, add a time picker to set time fields. Maybe show an icon or something next to the numeric value, and/or allow SQL statements to use ISO timestamps or something.
+- in SQL cell, add a time picker to set time fields, which could insert a `TIMESTAMP '...'` literal. Deferred: SQL can already write ISO timestamps that way (#226).
 - ability to share a copy of a notebook with another user
   - Export / Import of a notebook as JSON.
 - if a user types in IP addresses or IMSIs or ... replace them with dummy values so the LLM never sees them, then have the agent replace them with the real values in any LLM-generated SQL. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?

@@ -1,0 +1,31 @@
+{# A SQL Cell's time picker (static/sql_times.js): a chip for each TIMESTAMP literal of its query, and the popup that
+   those chips and the Time button open. Every date and time here is UTC. #}
+<div class="time-chips" x-show="!running && !command && times.length" x-cloak>
+  <template x-for="(t, i) in times" :key="i">
+    <button type="button" class="time-chip" :class="{ bad: !t.ok }" aria-haspopup="dialog"
+            :title="t.ok ? 'Change this UTC time' : 'Not a time the query can use: pick one to replace it'"
+            x-text="[t.ok ? '\u{1F4C5}' : '\u26A0', t.context, t.text].filter(Boolean).join(' ')" @click="open(i, $el)"></button>
+  </template>
+</div>
+<div class="pop time-pop" role="dialog" aria-label="Pick a time" x-ref="timepop" x-show="picked && !running" x-cloak
+     :style="picked && { top: picked.top + 'px', left: picked.left + 'px' }">
+  <div class="tp-head">
+    <button type="button" aria-label="Previous year" title="Previous year" @click="move(-12)">&laquo;</button>
+    <button type="button" aria-label="Previous month" title="Previous month" @click="move(-1)">&lsaquo;</button>
+    <span class="tp-month" x-text="picked && picked.month"></span>
+    <button type="button" aria-label="Next month" title="Next month" @click="move(1)">&rsaquo;</button>
+    <button type="button" aria-label="Next year" title="Next year" @click="move(12)">&raquo;</button>
+  </div>
+  <div class="tp-days">
+    {% for day in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] %}<span class="tp-weekday">{{ day }}</span>{% endfor %}
+    <template x-for="(d, i) in days()" :key="d ? d.date : 'blank' + i">
+      <button type="button" :class="{ blank: !d }" :disabled="!d" :aria-label="d && d.date"
+              :aria-pressed="!!d && !!picked && picked.date === d.date" x-text="d ? d.day : ''" @click="picked.date = d.date"></button>
+    </template>
+  </div>
+  <label class="tp-time"><span x-text="picked && picked.date"></span>
+    <input type="text" x-ref="time" aria-label="Time of day" placeholder="HH:MM" size="12" spellcheck="false" :value="picked && picked.time"
+           @input="picked.time = $event.target.value" @keydown.enter.prevent="apply()">
+    <strong>UTC</strong></label>
+  <button type="button" class="tp-apply" :disabled="!written" @click="apply()">Apply</button>
+</div>

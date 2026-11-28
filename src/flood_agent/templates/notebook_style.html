@@ -3,7 +3,7 @@
   .nb .nb-title { margin: .2rem 0 .4rem; font-size: 1.15rem; }
   /* Report View: the cells show only what they produced. Traces and table info are hidden by the body's hide-* classes. */
   .report-view #cells .gutter, .report-view #cells .cell-tools, .report-view #cells .cell-insert, .report-view #cells .head,
-  .report-view #cells .sql-tools, .report-view #cells .cell-canned, .report-view #cells .cell-actions, .report-view #cells .earlier-tables,
+  .report-view #cells .sql-tools, .report-view #cells .time-chips, .report-view #cells .cell-canned, .report-view #cells .cell-actions, .report-view #cells .earlier-tables,
   .report-view #cells .output-toggle, .report-view #cells .sql-note, .report-view #cells .badge.edited, .report-view #cells .pager a,
   .report-view #cells .cells-empty, .report-view #cells .cellblock[data-state="not-run"], .report-view #cells .cellblock[data-empty="true"] { display: none !important; }
   .report-view.outputs-collapsed #cells .cellblock .output { display: block !important; }
@@ -37,6 +37,23 @@
   .cellblock .show-table .sort { font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; padding: 0; }
   .cellblock .tpick { font: inherit; font-size: .82rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: .4rem; padding: 0 .55rem; cursor: pointer; }
   .cellblock .table-pop { left: 0; right: auto; max-height: 18rem; overflow-y: auto; }
+  .cellblock .sql-editor { position: relative; }
+  .cellblock .time-chips { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .3rem; }
+  .cellblock .time-chip { font: inherit; font-size: .78rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: 999px; padding: .05rem .6rem; cursor: pointer; }
+  .cellblock .time-chip.bad { color: #a40; background: #fde8e8; border-color: #e6b9b9; }
+  .cellblock .time-pop { right: auto; min-width: 0; width: max-content; }
+  .cellblock .tp-head { display: flex; gap: .2rem; align-items: center; }
+  .cellblock .tp-month { flex: 1; text-align: center; font-weight: 600; }
+  .cellblock .tp-days { display: grid; grid-template-columns: repeat(7, 2rem); gap: .1rem; text-align: center; }
+  .cellblock .tp-weekday { font-size: .72rem; color: #6b7280; }
+  .cellblock .tp-head button, .cellblock .tp-days button { font: inherit; font-size: .82rem; border: 0; background: none; border-radius: .3rem; padding: .15rem .4rem; cursor: pointer; }
+  .cellblock .tp-days button { padding-inline: 0; }
+  .cellblock .tp-head button:hover, .cellblock .tp-days button:hover:enabled { background: #eef3fd; }
+  .cellblock .tp-days button[aria-pressed="true"] { background: #2a4ba0; color: #fff; }
+  .cellblock .tp-days button.blank { visibility: hidden; }
+  .cellblock .tp-time { display: flex; gap: .4rem; align-items: center; }
+  .cellblock .tp-apply { font: inherit; font-size: .85rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: .4rem; padding: .1rem .8rem; justify-self: end; cursor: pointer; }
+  .cellblock .tp-apply:disabled { opacity: .55; cursor: default; }
   .cellblock .tlabel { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a91a3; margin-top: .3rem; }
   .cellblock .titem { display: block; width: 100%; text-align: left; font: inherit; font-family: ui-monospace, Menlo, monospace; font-size: .82rem; border: 0; background: none; padding: .1rem .3rem; border-radius: .3rem; cursor: pointer; }
   .cellblock .titem:hover { background: #eef3fd; }

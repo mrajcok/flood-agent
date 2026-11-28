@@ -1,6 +1,8 @@
-{# A SQL Cell's time picker (static/sql_times.js): a chip for each TIMESTAMP literal of its query, and the popup that
-   those chips and the Time button open. Every date and time here is UTC. #}
-<div class="time-chips" x-show="!running && !command && times.length" x-cloak>
+{# A SQL Cell's time picker (static/sql_times.js): the Time button, then a chip for each TIMESTAMP literal of its query,
+   and the popup they open. Every date and time here is UTC. #}
+<div class="time-chips" x-show="!running && !command" x-cloak>
+  <button type="button" class="tpick time-insert" aria-haspopup="dialog" title="Pick a UTC time and insert it at the cursor"
+          @click="open(null, $el)">Time</button>
   <template x-for="(t, i) in times" :key="i">
     <button type="button" class="time-chip" :class="{ bad: !t.ok }" aria-haspopup="dialog"
             :title="t.ok ? 'Change this UTC time' : 'Not a time the query can use: pick one to replace it'"

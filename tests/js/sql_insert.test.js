@@ -27,6 +27,7 @@ test("a column inside a call or after an operator takes no comma", () => {
 });
 
 test("a name is spaced from the words around it", () => {
+  assert.equal(S.afterName("a IN (", "x"), "a IN (x");
   assert.equal(S.afterName("SELECT sip FROM", "flows"), "SELECT sip FROM flows");
   assert.equal(S.afterName("SELECT sip FROM ", "flows"), "SELECT sip FROM flows");
   assert.equal(S.afterName("", "flows"), "flows");

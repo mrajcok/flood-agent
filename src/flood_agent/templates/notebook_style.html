@@ -35,11 +35,12 @@
   .cellblock .show-table { border-collapse: collapse; font-size: .85rem; }
   .cellblock .show-table th, .cellblock .show-table td { border: 1px solid #d9dee8; padding: .2rem .55rem; text-align: left; }
   .cellblock .show-table .sort { font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; padding: 0; }
-  .cellblock .tpick { font: inherit; font-size: .82rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: .4rem; padding: 0 .55rem; cursor: pointer; }
+  .cellblock .tpick, .cellblock .time-chip, .cellblock .tp-apply { font: inherit; font-size: .82rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: .4rem; cursor: pointer; }
+  .cellblock .tpick { padding: 0 .55rem; }
   .cellblock .table-pop { left: 0; right: auto; max-height: 18rem; overflow-y: auto; }
   .cellblock .sql-editor { position: relative; }
   .cellblock .time-chips { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .3rem; }
-  .cellblock .time-chip { font: inherit; font-size: .78rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: 999px; padding: .05rem .6rem; cursor: pointer; }
+  .cellblock .time-chip { font-size: .78rem; border-radius: 999px; padding: .05rem .6rem; }
   .cellblock .time-chip.bad { color: #a40; background: #fde8e8; border-color: #e6b9b9; }
   .cellblock .time-pop { right: auto; min-width: 0; width: max-content; }
   .cellblock .tp-head { display: flex; gap: .2rem; align-items: center; }
@@ -52,7 +53,7 @@
   .cellblock .tp-days button[aria-pressed="true"] { background: #2a4ba0; color: #fff; }
   .cellblock .tp-days button.blank { visibility: hidden; }
   .cellblock .tp-time { display: flex; gap: .4rem; align-items: center; }
-  .cellblock .tp-apply { font: inherit; font-size: .85rem; color: #2a4ba0; background: #eef3fd; border: 1px solid #b9c7e6; border-radius: .4rem; padding: .1rem .8rem; justify-self: end; cursor: pointer; }
+  .cellblock .tp-apply { padding: .1rem .8rem; justify-self: end; }
   .cellblock .tp-apply:disabled { opacity: .55; cursor: default; }
   .cellblock .tlabel { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a91a3; margin-top: .3rem; }
   .cellblock .titem { display: block; width: 100%; text-align: left; font: inherit; font-family: ui-monospace, Menlo, monospace; font-size: .82rem; border: 0; background: none; padding: .1rem .3rem; border-radius: .3rem; cursor: pointer; }

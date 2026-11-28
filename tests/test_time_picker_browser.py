@@ -47,7 +47,8 @@ def test_picking_a_day_and_time_rewrites_only_that_literal_and_saves_without_run
     pick.get_by_role("button", name="2026-03-08").click()
     pick.get_by_label("Time of day").fill("02:30")
     expect(cell.get_by_label("SQL", exact=True)).to_have_value(RANGE)  # nothing changes before Apply
-    pick.get_by_role("button", name="Apply").click()
+    with page.expect_response(re.compile(r"/draft$")):
+        pick.get_by_role("button", name="Apply").click()
 
     rewritten = RANGE.replace("2026-01-08T12:30Z", "2026-03-08 02:30")
     expect(cell.get_by_label("SQL", exact=True)).to_have_value(rewritten)
@@ -115,3 +116,23 @@ def test_a_malformed_literal_is_marked_and_apply_replaces_it(live_page, build_ag
     expect(cell.get_by_label("SQL", exact=True)).to_have_value(
         f"SELECT dport FROM flows WHERE etime >= TIMESTAMP '{today} 00:00'")
     expect(chip).to_have_text(re.compile("^📅"))
+
+
+def test_editing_the_sql_closes_the_popup(live_page, build_agent):
+    _, cell = open_cell(live_page, build_agent, RANGE)
+    cell.locator(".time-chip").first.click()
+    cell.get_by_label("SQL", exact=True).focus()
+    cell.get_by_label("SQL", exact=True).press_sequentially(" ")
+    expect(popup(cell)).to_be_hidden()
+
+
+def test_escape_and_apply_return_focus_to_the_chip(live_page, build_agent):
+    page, cell = open_cell(live_page, build_agent, RANGE)
+    chip = cell.locator(".time-chip").first
+    chip.press("Enter")
+    page.keyboard.press("Escape")
+    expect(chip).to_be_focused()
+    chip.press("Enter")
+    popup(cell).get_by_label("Time of day").press("Enter")
+    expect(popup(cell)).to_be_hidden()
+    expect(chip).to_be_focused()

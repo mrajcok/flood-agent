@@ -73,7 +73,7 @@
                    const r = await fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/run', { method: 'POST', body: this.fields() });
                    if (!r.ok) { this.error = ((await r.json().catch(() => ({}))).detail) || 'Could not run this cell.'; return; }
                    const html = await r.text();
-                   const el = this.$root;
+                   const el = document.getElementById('cell-{{ cell.id }}');  /* $root is the time picker's, from its SQL box */
                    el.outerHTML = html;  /* the running cell: it opens its own stream */
                    htmx.process(document.getElementById('cell-{{ cell.id }}'));
                  } catch (e) { this.error = 'Could not run this cell. Try again.'; }

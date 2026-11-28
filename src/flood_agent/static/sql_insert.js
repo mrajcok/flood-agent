@@ -25,7 +25,7 @@
 
   // `before` with `name` added, spaced from the word before it.
   function afterName(before, name) {
-    return before + (before && !/\s$/.test(before) ? " " : "") + name;
+    return before + (before && !/[\s(]$/.test(before) ? " " : "") + name;
   }
 
   // Put a column (kind "column") or a table/name (kind "name") into `el` at its cursor, and tell Alpine (input event).

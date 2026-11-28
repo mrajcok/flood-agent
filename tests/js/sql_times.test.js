@@ -15,6 +15,14 @@ test("the ends of a BETWEEN show the column and then AND", () => {
   assert.deepEqual(found("TIMESTAMP '2026-01-01'"), [["", "2026-01-01"]]);
 });
 
+test("the context keeps the column through NOT BETWEEN, a function call and the start of an IN list", () => {
+  const context = (sql) => T.literals(sql + " TIMESTAMP '2026-01-01'")[0].context;
+  assert.equal(context("WHERE etime NOT BETWEEN"), "etime NOT BETWEEN");
+  assert.equal(context("WHERE max(f.etime, min(stime)) >"), "max(f.etime, min(stime)) >");
+  assert.equal(context("WHERE (a OR b) AND etime IN ("), "etime IN (");
+  assert.equal(context("WHERE etime NOT IN ("), "etime NOT IN (");
+});
+
 test("what the query runner does not read as a literal is not one here", () => {
   for (const sql of [
     "-- TIMESTAMP '2026-01-01'",
@@ -72,12 +80,12 @@ test("replacing a literal rewrites only its quoted text", () => {
 });
 
 test("a month is laid out in weeks that start on Monday", () => {
-  const jan = T.month("2026-01");  // 1 January 2026 is a Thursday
+  const jan = T.monthDays("2026-01");  // 1 January 2026 is a Thursday
   assert.deepEqual(jan.slice(0, 4), [null, null, null, { day: 1, date: "2026-01-01" }]);
   assert.deepEqual(jan.at(-1), { day: 31, date: "2026-01-31" });
   assert.equal(jan.length, 3 + 31);
-  assert.equal(T.month("2024-02").filter(Boolean).length, 29);
-  assert.equal(T.month("2026-06")[0].date, "2026-06-01");  // a Monday
+  assert.equal(T.monthDays("2024-02").filter(Boolean).length, 29);
+  assert.equal(T.monthDays("2026-06")[0].date, "2026-06-01");  // a Monday
 });
 
 test("moving between months crosses years and stops at the first and last the query runner accepts", () => {

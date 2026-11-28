@@ -160,7 +160,8 @@ class _Scan(NamedTuple):
 
 
 def _scan(sql: str) -> _Scan:
-    """Tokenise just enough to see past comments and quoted text."""
+    """Tokenise just enough to see past comments and quoted text. The time picker finds literals the same way
+    (static/sql_times.js): keep them agreeing."""
     words: list[str] = []
     semis: list[int] = []
     strings: list[_String] = []

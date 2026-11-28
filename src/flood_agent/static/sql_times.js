@@ -37,15 +37,35 @@
 
   const isWord = (t, word) => !!t && t.kind === "word" && t.text.toLowerCase() === word;
 
-  // The short bit of SQL before the keyword at `all[at]`: "etime >=", "etime BETWEEN", "AND".
-  function context(all, at) {
-    let first = at - 1;
-    if (first < 0) return "";
-    if (first > 0 && (COMPARISON.test(all[first].text) || isWord(all[first], "between"))) {
-      first--;
-      while (first > 1 && all[first - 1].text === ".") first -= 2;  // keep a column's table
+  // Where the operand ending at `all[last]` starts: a name with any table before it, or a call or bracketed group.
+  function operandStart(all, last) {
+    let first = last;
+    if (all[first].text === ")") {
+      for (let depth = 0; first >= 0; first--) {
+        depth += all[first].text === ")" ? 1 : all[first].text === "(" ? -1 : 0;
+        if (!depth) break;
+      }
+      if (first < 0) return last;
+      if (first > 0 && all[first - 1].kind === "word") first--;  // the function's name
     }
-    return all.slice(first, at).map((t) => t.text).join(" ").replace(/ ?\. ?/g, ".");
+    while (first > 1 && all[first - 1].text === ".") first -= 2;
+    return first;
+  }
+
+  // The short bit of SQL before the keyword at `all[at]`: "etime >=", "etime NOT BETWEEN", "etime IN (", "AND".
+  function context(all, at) {
+    let op = at - 1;  // where the operator before the keyword starts
+    if (op < 0) return "";
+    if (all[op].text === "(" && isWord(all[op - 1], "in")) op--;
+    const compares = COMPARISON.test(all[op].text) || isWord(all[op], "between") || isWord(all[op], "in");
+    if (compares && isWord(all[op - 1], "not")) op--;
+    const words = all.slice(op, at).map((t) => t.text);
+    if (compares && op > 0) {
+      const first = operandStart(all, op - 1);
+      // The operand as written, with any space or comment between two of its tokens shown as one space.
+      words.unshift(all.slice(first, op).map((t, i) => (i && t.start > all[first + i - 1].end ? " " : "") + t.text).join(""));
+    }
+    return words.join(" ");
   }
 
   // Each literal of `sql`, in order: `sql.slice(start, end)` is its quoted text, `text` that without the quotes.
@@ -99,7 +119,7 @@
   const replace = (sql, literal, text) => sql.slice(0, literal.start) + "'" + text + "'" + sql.slice(literal.end);
 
   // The days of "YYYY-MM", after one null for each weekday before its first, in weeks that start on Monday.
-  function month(ym) {
+  function monthDays(ym) {
     const [y, m] = ym.split("-").map(Number);
     const blanks = (utcDate(y, m, 1).getUTCDay() + 6) % 7, length = utcDate(y, m + 1, 0).getUTCDate();
     return Array(blanks).fill(null).concat(Array.from({ length }, (_, i) => ({ day: i + 1, date: ym + "-" + pad(i + 1) })));
@@ -114,42 +134,50 @@
 
   const today = (nowMs = Date.now()) => new Date(nowMs).toISOString().slice(0, 10);
 
-  // The Alpine data of a SQL Cell's time picker, inside the cell's own: it reads and changes the cell's `sql`.
+  // The Alpine data of a SQL Cell's time picker, inside the cell's own: it reads and changes the cell's `sql`, inserts
+  // with its `put`, saves its Draft with `save`, and closes its other popups.
   // `picked` is null while the popup is closed; its `index` is the literal being edited, null to insert a new one.
   function picker() {
     return {
       picked: null,
+      init() { this.$watch("sql", () => this.close()); },  // the literal being edited may have moved
       get times() { return literals(this.sql).map((l) => ({ ...l, ok: !!read(l.text) })); },
       get written() { return this.picked && write(this.picked.date, this.picked.time, this.picked.bare); },
       open(index, opener) {
         const literal = index === null ? null : literals(this.sql)[index];
         const value = (literal && read(literal.text)) || { date: today(), time: "00:00", bare: false };
         this.tpop = false; this.pop = false;
-        this.picked = { ...value, index, month: value.date.slice(0, 7), sql: this.sql,
+        this.picked = { ...value, index, opener, month: value.date.slice(0, 7),
                         top: opener.offsetTop + opener.offsetHeight, left: opener.offsetLeft };
-        this.$nextTick(() => this.$refs.time.focus());
+        this.$nextTick(() => {
+          if (!this.picked) return;
+          const room = this.$refs.timepop.offsetParent.clientWidth - this.$refs.timepop.offsetWidth;
+          this.picked.left = Math.max(0, Math.min(this.picked.left, room));
+          this.$refs.time.focus();
+        });
       },
-      close() { this.picked = null; },
+      // Focus that was in the popup goes back to the button that opened it.
+      close() {
+        if (!this.picked) return;
+        if (this.$refs.timepop.contains(document.activeElement)) this.picked.opener.focus();
+        this.picked = null;
+      },
       clickedAway(event) { if (this.picked && !this.$refs.timepop.contains(event.target)) this.close(); },
       move(by) { this.picked.month = addMonths(this.picked.month, by); },
       apply() {
         const text = this.written, picked = this.picked;
         if (!text) return;
         this.close();
-        if (this.running || this.sql !== picked.sql) return;  // the literals may no longer be where they were
-        const box = this.$refs.sql;
-        if (picked.index === null) root.FloodSql.insertAt(box, "TIMESTAMP '" + text + "'", "name");
-        else {
-          box.value = replace(box.value, literals(box.value)[picked.index], text);
-          box.dispatchEvent(new Event("input", { bubbles: true }));  // tells Alpine
-        }
-        this.save();
+        if (this.running) return;
+        if (picked.index === null) { this.put("TIMESTAMP '" + text + "'", "name"); return; }
+        this.sql = replace(this.sql, literals(this.sql)[picked.index], text);
+        this.$nextTick(() => this.save());
       },
-      days() { return this.picked ? month(this.picked.month) : []; },
+      days() { return this.picked ? monthDays(this.picked.month) : []; },
     };
   }
 
-  const api = { literals, read, write, replace, month, addMonths, today, picker };
+  const api = { literals, read, write, replace, monthDays, addMonths, today, picker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FloodTimes = api;
 })(typeof window !== "undefined" ? window : globalThis);

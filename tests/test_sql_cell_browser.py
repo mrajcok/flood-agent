@@ -35,6 +35,16 @@ def test_running_a_sql_cell_shows_its_table_and_status_line_and_run_again_keeps_
     assert llm.calls == []
 
 
+def test_shift_enter_in_the_sql_box_runs_the_cell_in_place(live_page, build_agent):
+    page = live_page(agent=build_agent(ScriptedLLM()))
+    cell = add_sql_cell(page)
+    cell.get_by_label("SQL", exact=True).fill("SELECT dport FROM flows")
+    cell.get_by_label("SQL", exact=True).press("Shift+Enter")
+
+    expect(cell.locator(".gutter .num")).to_have_text("[1]")  # strict: one cell, one gutter
+    expect(cell.locator(".output .display")).to_contain_text("8443")
+
+
 def test_the_rows_chip_caps_the_table_and_the_next_sql_cell_starts_with_it(live_page, build_agent):
     page = live_page(agent=build_agent(ScriptedLLM()))
     cell = add_sql_cell(page)

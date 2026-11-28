@@ -47,6 +47,9 @@ async def test_system_prompt_carries_full_semantic_layer_and_no_telemetry(real_l
     # dialect, Time Key rule, now() for relative phrases
     assert "sqlite" in prompt and "etime" in prompt
     assert "now()" in prompt and "last hour" in prompt
+    # absolute times are TIMESTAMP literals: the instructions say so and the Semantic Layer shows one
+    assert "UTC `TIMESTAMP` literal" in prompt and "never as epoch ms" in prompt
+    assert "etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'" in " ".join(prompt.split())
     # enums so names map to values
     for needle in ("TCP", "UDP", "ICMP", "SYN", "ACK", "FIN", "RST", "PSH", "URG"):
         assert needle in prompt

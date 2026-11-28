@@ -42,29 +42,33 @@
   ordered: true
   sql: >-
     SELECT sip, SUM(bytes) AS total_bytes FROM flows
-    WHERE etime >= 1767826800000 AND etime < 1767830400000
+    WHERE etime >= TIMESTAMP '2026-01-07 23:00' AND etime < TIMESTAMP '2026-01-08 00:00'
     GROUP BY sip ORDER BY total_bytes DESC LIMIT 10
 
 - id: bps-last-hour
   question: What was the average throughput in bits per second over the last hour of the dataset? Return a single number.
-  sql: SELECT SUM(bytes) * 8.0 / 3600 AS bits_per_second FROM flows WHERE etime >= 1767826800000 AND etime < 1767830400000
+  sql: >-
+    SELECT SUM(bytes) * 8.0 / 3600 AS bits_per_second FROM flows
+    WHERE etime >= TIMESTAMP '2026-01-07 23:00' AND etime < TIMESTAMP '2026-01-08 00:00'
 
 - id: pps-last-hour
   question: What was the average packet rate in packets per second over the last hour of the dataset? Return a single number.
-  sql: SELECT SUM(pkts) * 1.0 / 3600 AS packets_per_second FROM flows WHERE etime >= 1767826800000 AND etime < 1767830400000
+  sql: >-
+    SELECT SUM(pkts) * 1.0 / 3600 AS packets_per_second FROM flows
+    WHERE etime >= TIMESTAMP '2026-01-07 23:00' AND etime < TIMESTAMP '2026-01-08 00:00'
 
 - id: per-minute-bytes-syn-window
   question: Give me bytes per minute (minute start as epoch milliseconds, and total bytes) for 2026-01-02 14:00 to 14:10 UTC, in time order.
   ordered: true
   sql: >-
     SELECT (etime / 60000) * 60000 AS minute, SUM(bytes) AS bytes FROM flows
-    WHERE etime >= 1767362400000 AND etime < 1767363000000 GROUP BY minute ORDER BY minute
+    WHERE etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:10' GROUP BY minute ORDER BY minute
 
 - id: syn-only-flows-jan-2
   question: How many TCP Flow Records had tcp_flags exactly 2 (SYN only) on 2026-01-02 (UTC)? Return a single number.
   sql: >-
     SELECT COUNT(*) AS flows FROM flows
-    WHERE proto = 6 AND tcp_flags = 2 AND etime >= 1767312000000 AND etime < 1767398400000
+    WHERE proto = 6 AND tcp_flags = 2 AND etime >= TIMESTAMP '2026-01-02 00:00' AND etime < TIMESTAMP '2026-01-03 00:00'
 
 - id: sources-in-10-1-slash-16
   question: How many Flow Records have a source IP inside 10.1.0.0/16? Return a single number.
@@ -91,7 +95,7 @@
   question: Between 2026-01-02 14:00 and 14:30 UTC, which destination IP received the most SYN-only (tcp_flags exactly 2) Flow Records? Return only the IP.
   sql: >-
     SELECT dip FROM flows
-    WHERE tcp_flags = 2 AND etime >= 1767362400000 AND etime < 1767364200000
+    WHERE tcp_flags = 2 AND etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:30'
     GROUP BY dip ORDER BY COUNT(*) DESC LIMIT 1
   crosscheck: {attack: syn_flood, column: dip, in: targets_dip}
 
@@ -100,7 +104,7 @@
   sql: >-
     SELECT COUNT(*) AS flows FROM flows
     WHERE dip = '203.0.113.50' AND dport = 443 AND tcp_flags = 2
-      AND etime >= 1767362400000 AND etime < 1767364200000
+      AND etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:30'
   crosscheck: {attack: syn_flood, column: flows, field: flow_count, slack: 100}
 
 - id: syn-flood-distinct-sources
@@ -108,14 +112,14 @@
   sql: >-
     SELECT COUNT(DISTINCT sip) AS sources FROM flows
     WHERE dip = '203.0.113.50' AND dport = 443 AND tcp_flags = 2
-      AND etime >= 1767362400000 AND etime < 1767364200000
+      AND etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:30'
 
 - id: syn-flood-circuit
   question: Which Circuit carried the most SYN-only (tcp_flags exactly 2) Flow Records to 203.0.113.50 port 443 between 2026-01-02 14:00 and 14:30 UTC? Return only the Circuit.
   sql: >-
     SELECT circuit FROM flows
     WHERE dip = '203.0.113.50' AND dport = 443 AND tcp_flags = 2
-      AND etime >= 1767362400000 AND etime < 1767364200000
+      AND etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:30'
     GROUP BY circuit ORDER BY COUNT(*) DESC LIMIT 1
   crosscheck: {attack: syn_flood, column: circuit, in: circuits}
 
@@ -124,14 +128,14 @@
   sql: >-
     SELECT SUM(bytes) * 8.0 / 1800 AS bits_per_second FROM flows
     WHERE dip = '203.0.113.50' AND dport = 443
-      AND etime >= 1767362400000 AND etime < 1767364200000
+      AND etime >= TIMESTAMP '2026-01-02 14:00' AND etime < TIMESTAMP '2026-01-02 14:30'
 
 # ---- amplification ---------------------------------------------------------------
 - id: amp-victim
   question: Between 2026-01-04 03:00 and 03:20 UTC, which destination IP received the most bytes from UDP traffic whose source port is 53 or 123? Return only the IP.
   sql: >-
     SELECT dip FROM flows
-    WHERE proto = 17 AND sport IN (53, 123) AND etime >= 1767495600000 AND etime < 1767496800000
+    WHERE proto = 17 AND sport IN (53, 123) AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
     GROUP BY dip ORDER BY SUM(bytes) DESC LIMIT 1
   crosscheck: {attack: amplification, column: dip, in: targets_dip}
 
@@ -140,14 +144,14 @@
   sql: >-
     SELECT SUM(bytes) AS total_bytes FROM flows
     WHERE dip = '198.51.100.77' AND proto = 17 AND sport IN (53, 123)
-      AND etime >= 1767495600000 AND etime < 1767496800000
+      AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
 
 - id: amp-reflector-count
   question: How many distinct source IPs (reflectors) sent UDP traffic from source port 53 or 123 to 198.51.100.77 between 2026-01-04 03:00 and 03:20 UTC? Return a single number.
   sql: >-
     SELECT COUNT(DISTINCT sip) AS reflectors FROM flows
     WHERE dip = '198.51.100.77' AND proto = 17 AND sport IN (53, 123)
-      AND etime >= 1767495600000 AND etime < 1767496800000
+      AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
   crosscheck: {attack: amplification, column: reflectors, field: reflector_count, slack: 0}
 
 - id: amp-flows-per-source-port
@@ -155,7 +159,7 @@
   sql: >-
     SELECT sport, COUNT(*) AS flows FROM flows
     WHERE dip = '198.51.100.77' AND proto = 17 AND sport IN (53, 123)
-      AND etime >= 1767495600000 AND etime < 1767496800000
+      AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
     GROUP BY sport
 
 - id: amp-flow-count
@@ -163,7 +167,7 @@
   sql: >-
     SELECT COUNT(*) AS flows FROM flows
     WHERE dip = '198.51.100.77' AND proto = 17 AND sport IN (53, 123)
-      AND etime >= 1767495600000 AND etime < 1767496800000
+      AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
   crosscheck: {attack: amplification, column: flows, field: flow_count, slack: 0}
 
 - id: amp-circuit
@@ -171,7 +175,7 @@
   sql: >-
     SELECT circuit FROM flows
     WHERE dip = '198.51.100.77' AND proto = 17 AND sport IN (53, 123)
-      AND etime >= 1767495600000 AND etime < 1767496800000
+      AND etime >= TIMESTAMP '2026-01-04 03:00' AND etime < TIMESTAMP '2026-01-04 03:20'
     GROUP BY circuit ORDER BY SUM(bytes) DESC LIMIT 1
   crosscheck: {attack: amplification, column: circuit, in: circuits}
 
@@ -179,7 +183,7 @@
   question: On 2026-01-04 (UTC), which hour (0-23) carried the most bytes? Return only the hour number.
   sql: >-
     SELECT (etime / 3600000) % 24 AS hour FROM flows
-    WHERE etime >= 1767484800000 AND etime < 1767571200000
+    WHERE etime >= TIMESTAMP '2026-01-04 00:00' AND etime < TIMESTAMP '2026-01-05 00:00'
     GROUP BY hour ORDER BY SUM(bytes) DESC LIMIT 1
 
 # ---- port scan -------------------------------------------------------------------
@@ -187,7 +191,7 @@
   question: Between 2026-01-06 20:00 and 20:15 UTC, which source IP contacted the most distinct destination ports? Return only the IP.
   sql: >-
     SELECT sip FROM flows
-    WHERE etime >= 1767729600000 AND etime < 1767730500000
+    WHERE etime >= TIMESTAMP '2026-01-06 20:00' AND etime < TIMESTAMP '2026-01-06 20:15'
     GROUP BY sip ORDER BY COUNT(DISTINCT dport) DESC LIMIT 1
   crosscheck: {attack: port_scan, column: sip, in: sources}
 
@@ -256,7 +260,7 @@
     which parent domain (the question name without its first label, lower case)? Return dip and domain.
   sql: >-
     SELECT dip, SUBSTR(LOWER(question), INSTR(question, '.') + 1) AS domain FROM dns_metadata
-    WHERE etime >= 1767776400000 AND etime < 1767780000000 AND INSTR(question, '.') > 31
+    WHERE etime >= TIMESTAMP '2026-01-07 09:00' AND etime < TIMESTAMP '2026-01-07 10:00' AND INSTR(question, '.') > 31
     GROUP BY dip, domain ORDER BY COUNT(*) DESC LIMIT 1
   crosscheck: {attack: dns_tunnel, equals: {dip: client, domain: domain}}
 
@@ -269,8 +273,8 @@
     SELECT d.question, d.qtype FROM flows f JOIN dns_metadata d
       ON d.sip = f.sip AND d.dip = f.dip AND d.sport = f.sport AND d.dport = f.dport AND d.proto = f.proto
     WHERE f.dip = '198.51.100.77' AND f.sport = 53
-      AND f.etime >= 1767495600000 AND f.etime < 1767496800000
-      AND d.etime >= 1767495600000 AND d.etime < 1767496800000
+      AND f.etime >= TIMESTAMP '2026-01-04 03:00' AND f.etime < TIMESTAMP '2026-01-04 03:20'
+      AND d.etime >= TIMESTAMP '2026-01-04 03:00' AND d.etime < TIMESTAMP '2026-01-04 03:20'
       AND d.etime BETWEEN f.stime AND f.etime
     GROUP BY d.question, d.qtype ORDER BY COUNT(*) DESC LIMIT 1
   crosscheck: {attack: amplification, equals: {question: dns_question, qtype: dns_qtype}}
@@ -301,14 +305,14 @@
     MIN(CASE WHEN cc_request_type = 1 THEN stime END) AS session_start,
     COALESCE(MAX(CASE WHEN cc_request_type = 3 THEN etime END), MAX(etime)) AS session_end
     FROM diameter WHERE application_id = 16777238
-    AND etime >= 1767434400000 - 86400000 AND etime < 1767445200000 + 86400000 GROUP BY session_id)
+    AND etime >= TIMESTAMP '2026-01-02 10:00' AND etime < TIMESTAMP '2026-01-04 13:00' GROUP BY session_id)
     SELECT DISTINCT imsi FROM (
     SELECT s.imsi, f.sip, f.dip FROM flows f JOIN s ON f.sip = s.ue_ip_address
-    WHERE f.etime >= 1767434400000 AND f.etime < 1767445200000
+    WHERE f.etime >= TIMESTAMP '2026-01-03 10:00' AND f.etime < TIMESTAMP '2026-01-03 13:00'
     AND f.etime BETWEEN s.session_start AND s.session_end
     UNION ALL
     SELECT s.imsi, f.sip, f.dip FROM flows f JOIN s ON f.dip = s.ue_ip_address
-    WHERE f.etime >= 1767434400000 AND f.etime < 1767445200000
+    WHERE f.etime >= TIMESTAMP '2026-01-03 10:00' AND f.etime < TIMESTAMP '2026-01-03 13:00'
     AND f.etime BETWEEN s.session_start AND s.session_end)
     WHERE sip = '10.3.131.107' OR dip = '10.3.131.107'
 
@@ -328,7 +332,7 @@
   sql: >-
     SELECT origin_realm, COUNT(DISTINCT imsi) AS subscribers FROM diameter
     WHERE command_code = 317 AND origin_realm <> 'epc.mnc001.mcc001.3gppnetwork.org'
-      AND etime >= 1767477600000 AND etime < 1767479400000
+      AND etime >= TIMESTAMP '2026-01-03 22:00' AND etime < TIMESTAMP '2026-01-03 22:30'
     GROUP BY origin_realm ORDER BY subscribers DESC LIMIT 1
   crosscheck: {attack: diameter_clr_spoof, equals: {origin_realm: source_realm, subscribers: victim_count}}
 

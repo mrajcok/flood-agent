@@ -11,9 +11,9 @@ import sqlite3
 import threading
 import time
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, NamedTuple
 
 from flood_agent import table_names
 from flood_agent.table_sources import Recorded, sources_of
@@ -126,7 +126,7 @@ LIMIT_IN_SQL_CELL = (
 def ends_with_limit(sql: str) -> bool:
     """True if the statement ends in `LIMIT n` (or `LIMIT n OFFSET m`, `LIMIT m, n`). A LIMIT inside a subquery does
     not count: the statement then ends in a closing bracket."""
-    words, _ = _scan(sql)
+    words = _scan(sql).words
     body = sql.rstrip().rstrip(";").rstrip()
     return bool(words) and body[-1:].isdigit() and (words[-1] == "limit" or words[-2:] == ["limit", "offset"])
 
@@ -137,18 +137,33 @@ def split_limit(sql: str) -> tuple[str, int | None]:
     found = re.search(r"\blimit\s+([0-9]+)\s*;?\s*\Z", sql, re.IGNORECASE)
     if found and int(found[1]):
         head = sql[: found.start()].rstrip()
-        if _scan(head)[0] + ["limit"] == _scan(sql)[0]:  # not a LIMIT written in a comment
+        if _scan(head).words + ["limit"] == _scan(sql).words:  # not a LIMIT written in a comment
             return head, int(found[1])
     return sql, None
 
 
-def _scan(sql: str) -> tuple[list[str], list[int]]:
-    """Tokenise just enough to see past comments and quoted text.
+class _String(NamedTuple):
+    """A closed single-quoted string, `sql[start:end]` with its quotes. `keyword` is the unquoted word before it,
+    lower-cased, with only space or comments between them (None if there is none); it starts at `keyword_start`."""
 
-    Returns (unquoted words lower-cased, positions of every ';' outside comments/quotes).
-    """
+    start: int
+    end: int
+    keyword: str | None
+    keyword_start: int
+
+
+class _Scan(NamedTuple):
+    words: list[str]  # unquoted words, lower-cased
+    semis: list[int]  # position of every ';' outside comments and quotes
+    strings: list[_String]
+
+
+def _scan(sql: str) -> _Scan:
+    """Tokenise just enough to see past comments and quoted text."""
     words: list[str] = []
     semis: list[int] = []
+    strings: list[_String] = []
+    keyword, keyword_start = None, 0  # the word just passed, while only space and comments have followed it
     i, n = 0, len(sql)
     while i < n:
         c = sql[i]
@@ -158,7 +173,10 @@ def _scan(sql: str) -> tuple[list[str], list[int]]:
         elif sql.startswith("/*", i):
             j = sql.find("*/", i + 2)
             i = n if j < 0 else j + 2
+        elif c.isspace():
+            i += 1
         elif c in "'\"`":
+            start = i
             i += 1
             while i < n:
                 if sql[i] == c:
@@ -167,34 +185,41 @@ def _scan(sql: str) -> tuple[list[str], list[int]]:
                         continue
                     break
                 i += 1
+            if c == "'" and i < n:
+                strings.append(_String(start, i + 1, keyword, keyword_start))
+            keyword = None
             i += 1
         elif c == "[":
             j = sql.find("]", i)
             i = n if j < 0 else j + 1
+            keyword = None
         elif c == ";":
             semis.append(i)
+            keyword = None
             i += 1
         elif c.isalpha() or c == "_":
             j = i
             while j < n and (sql[j].isalnum() or sql[j] == "_"):
                 j += 1
-            words.append(sql[i:j].lower())
+            keyword, keyword_start = sql[i:j].lower(), i
+            words.append(keyword)
             i = j
         else:
+            keyword = None
             i += 1
-    return words, semis
+    return _Scan(words, semis, strings)
 
 
 def leading_words(sql: str) -> list[str]:
     """The statement's unquoted words, lower-cased and in order, so comments and quoted text are not mistaken for how
     it starts."""
-    return _scan(sql)[0]
+    return _scan(sql).words
 
 
 def validate_select(sql: str) -> str:
     """Accept a single read-only SELECT (optionally WITH ... SELECT). Returns the SQL
     without its one optional trailing semicolon. Raises QueryRejected otherwise."""
-    words, semis = _scan(sql)
+    words, semis, _ = _scan(sql)
     if not words or words[0] not in ("select", "with"):
         raise QueryRejected(_ONLY_SELECT)
     if _FORBIDDEN_WORDS & set(words):
@@ -203,11 +228,45 @@ def validate_select(sql: str) -> str:
         raise QueryRejected(_ONLY_SELECT)
     if semis:
         # The only permitted semicolon is a trailing one (only comments/space may follow).
-        tail_words, tail_semis = _scan(sql[semis[0] + 1 :])
+        tail_words, tail_semis, _ = _scan(sql[semis[0] + 1 :])
         if tail_words or tail_semis:
             raise QueryRejected(_ONLY_SELECT)
         return sql[: semis[0]]
     return sql
+
+
+_BAD_TIME = "Write a time as TIMESTAMP 'YYYY-MM-DD HH:MM[:SS]', in UTC."
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# What a TIMESTAMP literal may hold: a date, optionally with a time to the minute, second or millisecond, then
+# optionally `Z` or ` UTC`.
+_TIME_RE = re.compile(r"(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?)?(?:Z| UTC)?",
+                      re.ASCII | re.IGNORECASE)
+
+
+def _for_sqlite(select: str) -> str:
+    """`select` as SQLite can run it: each `TIMESTAMP '...'` literal, a UTC time, replaced by its epoch ms, which is
+    what the time columns of the SQLite stand-in hold. Raises QueryRejected for a literal that holds anything else."""
+    parts, done = [], 0
+    for literal in _scan(select).strings:
+        if literal.keyword == "timestamp":
+            time_ms = _epoch_ms(select[literal.start + 1 : literal.end - 1])
+            # Spaced, so the number does not run into a neighbouring word or minus sign.
+            parts += [select[done : literal.keyword_start], f" {time_ms} "]
+            done = literal.end
+    return "".join(parts) + select[done:]
+
+
+def _epoch_ms(text: str) -> int:
+    found = _TIME_RE.fullmatch(text)
+    if not found:
+        raise QueryRejected(_BAD_TIME)
+    year, month, day, hour, minute, second = (int(part or 0) for part in found.groups()[:6])
+    millis = int((found[7] or "").ljust(3, "0"))
+    try:
+        moment = datetime(year, month, day, hour, minute, second, millis * 1000, tzinfo=timezone.utc)
+    except ValueError:
+        raise QueryRejected(_BAD_TIME) from None  # an impossible date or time; Python's reason quotes it
+    return (moment - _EPOCH) // timedelta(milliseconds=1)
 
 
 def sql_name(identifier: str) -> str:
@@ -424,7 +483,7 @@ def _run_query(
     stop: threading.Event | None = None,
 ) -> dict:
     try:
-        select = validate_select(sql)
+        select = _for_sqlite(validate_select(sql))
     except QueryRejected as e:
         return {"success": False, "error": str(e)}
     con = _open_connection(telemetry_db, results_db, allowed_tables)
@@ -466,7 +525,7 @@ def _run_query(
 def _explain_query(
     telemetry_db: Path, results_db: Path, sql: str, timeout_s: float, allowed_tables: set[str] | None = None
 ) -> list[dict]:
-    select = validate_select(sql)
+    select = _for_sqlite(validate_select(sql))
     con = _open_connection(telemetry_db, results_db, allowed_tables)
     try:
         with _deadline(con, timeout_s) as timed_out:
@@ -516,6 +575,10 @@ def _run_count_query(
         return {"success": False, "error": str(e)}
     if not _COUNT_FORM_RE.match(select):
         return {"success": False, "error": COUNT_GUIDANCE}
+    try:
+        select = _for_sqlite(select)
+    except QueryRejected as e:
+        return {"success": False, "error": str(e)}
     con = _open_connection(telemetry_db, results_db, allowed_tables)
     try:
         with _deadline(con, timeout_s, stop) as timed_out:
@@ -685,6 +748,9 @@ class QueryRunner:
     Lookup Table). `recorded` gives the record of a table in the results database, for the sources of a query that
     reads it, and `held` says which names the table registry holds, so that a new table is given none of them. Each
     operation takes only what varies per call.
+
+    The SQL given to `run`, `count` and `explain` may write an absolute time as a UTC `TIMESTAMP '...'` literal
+    (ADR 0009).
 
     A database error is raised as `QueryFailed`; `run` and `count` instead report a failure of the query itself
     in the dict they return. The operations that take a table name do not check that it is live: the caller has."""

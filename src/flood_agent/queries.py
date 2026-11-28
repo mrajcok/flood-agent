@@ -143,13 +143,14 @@ def split_limit(sql: str) -> tuple[str, int | None]:
 
 
 class _String(NamedTuple):
-    """A closed single-quoted string, `sql[start:end]` with its quotes. `keyword` is the unquoted word before it,
-    lower-cased, with only space or comments between them (None if there is none); it starts at `keyword_start`."""
+    """A closed single-quoted string, `sql[start:end]` with its quotes. `previous_word` is the unquoted word before
+    it, lower-cased, with only space or comments between them; it starts at `previous_word_start`. It is None if there
+    is no such word, or the word follows a dot and so is a column of a table, as in `t.timestamp 'My col'`."""
 
     start: int
     end: int
-    keyword: str | None
-    keyword_start: int
+    previous_word: str | None
+    previous_word_start: int
 
 
 class _Scan(NamedTuple):
@@ -163,7 +164,8 @@ def _scan(sql: str) -> _Scan:
     words: list[str] = []
     semis: list[int] = []
     strings: list[_String] = []
-    keyword, keyword_start = None, 0  # the word just passed, while only space and comments have followed it
+    previous_word, previous_word_start = None, 0  # as in _String, for the token about to be read
+    after_dot = False
     i, n = 0, len(sql)
     while i < n:
         c = sql[i]
@@ -175,38 +177,36 @@ def _scan(sql: str) -> _Scan:
             i = n if j < 0 else j + 2
         elif c.isspace():
             i += 1
-        elif c in "'\"`":
-            start = i
-            i += 1
-            while i < n:
-                if sql[i] == c:
-                    if sql.startswith(c, i + 1):  # doubled quote escape
-                        i += 2
-                        continue
-                    break
+        else:  # a token: space and comments are not, so they leave what came before as it was
+            word, word_start = None, i
+            if c in "'\"`":
                 i += 1
-            if c == "'" and i < n:
-                strings.append(_String(start, i + 1, keyword, keyword_start))
-            keyword = None
-            i += 1
-        elif c == "[":
-            j = sql.find("]", i)
-            i = n if j < 0 else j + 1
-            keyword = None
-        elif c == ";":
-            semis.append(i)
-            keyword = None
-            i += 1
-        elif c.isalpha() or c == "_":
-            j = i
-            while j < n and (sql[j].isalnum() or sql[j] == "_"):
-                j += 1
-            keyword, keyword_start = sql[i:j].lower(), i
-            words.append(keyword)
-            i = j
-        else:
-            keyword = None
-            i += 1
+                while i < n:
+                    if sql[i] == c:
+                        if sql.startswith(c, i + 1):  # doubled quote escape
+                            i += 2
+                            continue
+                        break
+                    i += 1
+                if c == "'" and i < n:
+                    strings.append(_String(word_start, i + 1, previous_word, previous_word_start))
+                i += 1
+            elif c == "[":
+                j = sql.find("]", i)
+                i = n if j < 0 else j + 1
+            elif c == ";":
+                semis.append(i)
+                i += 1
+            elif c.isalpha() or c == "_":
+                while i < n and (sql[i].isalnum() or sql[i] == "_"):
+                    i += 1
+                words.append(sql[word_start:i].lower())
+                if not after_dot:
+                    word = words[-1]
+            else:
+                i += 1
+            previous_word, previous_word_start = word, word_start
+            after_dot = c == "."
     return _Scan(words, semis, strings)
 
 
@@ -219,7 +219,8 @@ def leading_words(sql: str) -> list[str]:
 def validate_select(sql: str) -> str:
     """Accept a single read-only SELECT (optionally WITH ... SELECT). Returns the SQL
     without its one optional trailing semicolon. Raises QueryRejected otherwise."""
-    words, semis, _ = _scan(sql)
+    scan = _scan(sql)
+    words, semis = scan.words, scan.semis
     if not words or words[0] not in ("select", "with"):
         raise QueryRejected(_ONLY_SELECT)
     if _FORBIDDEN_WORDS & set(words):
@@ -228,8 +229,8 @@ def validate_select(sql: str) -> str:
         raise QueryRejected(_ONLY_SELECT)
     if semis:
         # The only permitted semicolon is a trailing one (only comments/space may follow).
-        tail_words, tail_semis, _ = _scan(sql[semis[0] + 1 :])
-        if tail_words or tail_semis:
+        tail = _scan(sql[semis[0] + 1 :])
+        if tail.words or tail.semis:
             raise QueryRejected(_ONLY_SELECT)
         return sql[: semis[0]]
     return sql
@@ -248,10 +249,10 @@ def _for_sqlite(select: str) -> str:
     what the time columns of the SQLite stand-in hold. Raises QueryRejected for a literal that holds anything else."""
     parts, done = [], 0
     for literal in _scan(select).strings:
-        if literal.keyword == "timestamp":
+        if literal.previous_word == "timestamp":
             time_ms = _epoch_ms(select[literal.start + 1 : literal.end - 1])
             # Spaced, so the number does not run into a neighbouring word or minus sign.
-            parts += [select[done : literal.keyword_start], f" {time_ms} "]
+            parts += [select[done : literal.previous_word_start], f" {time_ms} "]
             done = literal.end
     return "".join(parts) + select[done:]
 
@@ -571,11 +572,8 @@ def _run_count_query(
 ) -> dict:
     try:
         select = validate_select(sql)
-    except QueryRejected as e:
-        return {"success": False, "error": str(e)}
-    if not _COUNT_FORM_RE.match(select):
-        return {"success": False, "error": COUNT_GUIDANCE}
-    try:
+        if not _COUNT_FORM_RE.match(select):
+            return {"success": False, "error": COUNT_GUIDANCE}
         select = _for_sqlite(select)
     except QueryRejected as e:
         return {"success": False, "error": str(e)}

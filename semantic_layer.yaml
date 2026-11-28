@@ -1,6 +1,9 @@
 dialect: sqlite
 time_key: etime
-time_key_rule: Always filter time ranges on etime (the Time Key); it is indexed and, in Ocient, the partition key.
+time_key_rule: >-
+  Always filter time ranges on etime (the Time Key); it is indexed and, in Ocient, the partition key. Write an absolute
+  time as a UTC TIMESTAMP literal, never as epoch ms.
+time_key_example: etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
 tables:
   flows:
     description: >-

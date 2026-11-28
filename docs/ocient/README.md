@@ -169,6 +169,29 @@ could take the name `u_<user>` before that User is set up, which stops the setup
 
 Drop `u_alice.rt_check` and `u_bob.rt_check` when done.
 
+### 6. `TIMESTAMP` literals against `etime`
+
+The Semantic Layer, and so the LLM, writes absolute times as UTC `TIMESTAMP` literals
+([ADR 0009](../adr/0009-absolute-times-are-timestamp-literals.md)). As alice, for a narrow range
+that has rows, then repeat for `dns_metadata` and `diameter`:
+
+```sql
+EXPLAIN SELECT COUNT(*) FROM flows
+WHERE etime >= TIMESTAMP '<start>' AND etime < TIMESTAMP '<end>';
+SELECT MIN(etime), MAX(etime), COUNT(*) FROM flows
+WHERE etime >= TIMESTAMP '<start>' AND etime < TIMESTAMP '<end>';
+```
+
+Write `<start>` and `<end>` as UTC times, `YYYY-MM-DD HH:MM`. Pass:
+
+- the literal is accepted, also in the other forms CANOPY takes: a bare date, a `T` between date
+  and time, a trailing `Z` or ` UTC`
+- it compares as UTC: the first and last `etime` lie inside the range read as UTC, also on a
+  connection whose time zone is not UTC
+- it prunes partitions, as the `etime` range in item 1 does
+
+Record any form Ocient refuses.
+
 ## Sources
 
 [DCL (GRANT)](https://docs.ocient.com/data-control-language-dcl-statement-reference.md),

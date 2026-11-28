@@ -148,7 +148,7 @@
           args:
             sql: >-
               SELECT LOWER(question) AS name, COUNT(*) AS records FROM dns_metadata
-              WHERE etime >= 1767225600000 AND etime < 1767830400000
+              WHERE etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
               GROUP BY LOWER(question) ORDER BY records DESC LIMIT 10
             title: Top DNS names by record count
     - text: "Here are the 10 DNS names with the most records."
@@ -167,7 +167,7 @@
           args:
             sql: >-
               SELECT (etime / 3600000) * 3600000 AS bucket_ms, rtype, COUNT(*) AS records FROM dns_metadata
-              WHERE etime >= 1767225600000 AND etime < 1767830400000
+              WHERE etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
               GROUP BY bucket_ms, rtype ORDER BY bucket_ms, rtype
             title: DNS records per hour by record type
     - text: "Here are the hourly DNS records, one line per record type."
@@ -195,8 +195,8 @@
               FROM flows f JOIN dns_metadata d ON d.sip = f.sip AND d.dip = f.dip AND d.sport = f.sport
               AND d.dport = f.dport AND d.proto = f.proto
               WHERE f.sport = 53 AND f.dip = '198.51.100.77'
-              AND f.etime >= 1767495600000 AND f.etime < 1767496800000
-              AND d.etime >= 1767495600000 AND d.etime < 1767496800000
+              AND f.etime >= TIMESTAMP '2026-01-04 03:00' AND f.etime < TIMESTAMP '2026-01-04 03:20'
+              AND d.etime >= TIMESTAMP '2026-01-04 03:00' AND d.etime < TIMESTAMP '2026-01-04 03:20'
               AND d.etime BETWEEN f.stime AND f.etime
               GROUP BY LOWER(d.question) ORDER BY total_bytes DESC LIMIT 10
             title: DNS names behind the traffic to 198.51.100.77
@@ -216,7 +216,7 @@
           args:
             sql: >-
               SELECT command_code, result_code, experimental_result_code, COUNT(*) AS records FROM diameter
-              WHERE etime >= 1767225600000 AND etime < 1767830400000
+              WHERE etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
               AND COALESCE(result_code, 0) <> 2001 AND COALESCE(experimental_result_code, 0) <> 2001
               GROUP BY command_code, result_code, experimental_result_code ORDER BY records DESC LIMIT 20
             title: Failed Diameter requests by command and code
@@ -236,7 +236,7 @@
           args:
             sql: >-
               SELECT (etime / 3600000) * 3600000 AS bucket_ms, application_id, COUNT(*) AS records FROM diameter
-              WHERE etime >= 1767225600000 AND etime < 1767830400000
+              WHERE etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
               GROUP BY bucket_ms, application_id ORDER BY bucket_ms, application_id
             title: Diameter transactions per hour by interface
     - text: "Here are the hourly Diameter transactions, one line per interface."
@@ -264,14 +264,14 @@
               MIN(CASE WHEN cc_request_type = 1 THEN stime END) AS session_start,
               COALESCE(MAX(CASE WHEN cc_request_type = 3 THEN etime END), MAX(etime)) AS session_end
               FROM diameter WHERE application_id = 16777238
-              AND etime >= 1767225600000 - 86400000 AND etime < 1767830400000 + 86400000 GROUP BY session_id)
+              AND etime >= TIMESTAMP '2025-12-31 00:00' AND etime < TIMESTAMP '2026-01-09 00:00' GROUP BY session_id)
               SELECT imsi, SUM(bytes) AS total_bytes FROM (
               SELECT s.imsi, f.bytes FROM flows f JOIN s ON f.sip = s.ue_ip_address
-              WHERE f.etime >= 1767225600000 AND f.etime < 1767830400000
+              WHERE f.etime >= TIMESTAMP '2026-01-01 00:00' AND f.etime < TIMESTAMP '2026-01-08 00:00'
               AND f.etime BETWEEN s.session_start AND s.session_end
               UNION ALL
               SELECT s.imsi, f.bytes FROM flows f JOIN s ON f.dip = s.ue_ip_address
-              WHERE f.etime >= 1767225600000 AND f.etime < 1767830400000
+              WHERE f.etime >= TIMESTAMP '2026-01-01 00:00' AND f.etime < TIMESTAMP '2026-01-08 00:00'
               AND f.etime BETWEEN s.session_start AND s.session_end)
               GROUP BY imsi ORDER BY total_bytes DESC LIMIT 10
             title: Top Subscribers by flow bytes

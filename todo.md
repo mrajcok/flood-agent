@@ -17,6 +17,7 @@
 - validate against the Vega-Lite v5 JSON schema in show_chart. This catches every structural mistake, but it adds a dependency and a large schema file.
 - ability to paste an image into the prompt and have it be processed by the LLM.
 - add the ability to add secondary indexes to a table
+- inform users of more efficient ways to write queries. E.g., if joining a small set of IP addresses, use IN rather than a lookup table join because the secondary indexes are faster.
 
 # Possible project names
 Acronym	Expansion	Best Vibe

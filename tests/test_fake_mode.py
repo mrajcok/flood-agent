@@ -3,7 +3,9 @@
 import json
 import re
 import sqlite3
+import time
 from html import unescape
+from pathlib import Path
 
 import pytest
 from conftest import (
@@ -19,10 +21,12 @@ from conftest import (
 
 from flood_agent.__main__ import build_app, picker_entries
 from flood_agent.config import Settings
+from flood_agent.dev_tools import shift_to_now
 from flood_agent.events import DisplayEvent, TraceReady, TurnError
 from flood_agent.fake_llm import CannedPrompt, FakeClient, Step, load_canned_prompts, parent_of
 from flood_agent.llm import TextChunk, ToolCallChunk
 from flood_agent.model_choices import NO_MODEL
+from flood_agent.semantic_layer import SemanticLayer
 
 CANNED = load_canned_prompts()
 PICKER = picker_entries(CANNED)
@@ -441,3 +445,17 @@ def test_the_dns_prompts_are_in_the_picker():
     prompts = {c.prompt for c in CANNED}
     assert {"Which DNS names were queried most?", "Chart DNS records per hour by record type",
             "Which DNS names drove the traffic to 198.51.100.77?"} <= prompts
+
+
+@pytest.mark.parametrize("canned", canned_params([c for c in CANNED if "TIMESTAMP '" in str(c.steps)]))
+async def test_a_canned_prompt_with_a_time_range_still_finds_rows_after_the_data_is_shifted_to_now(
+    canned, make_agent, telemetry_db
+):
+    shipped_layer = SemanticLayer(Path(__file__).parents[1] / "semantic_layer.yaml")  # names every time column
+    shift_to_now(telemetry_db, shipped_layer, int(time.time() * 1000))
+    agent = await make_agent(fake_client(), api_key=False)
+
+    events = await collect(agent, canned.prompt, max_result_rows=FAKE_CAP)
+
+    shown = [e for e in events if isinstance(e, DisplayEvent)]
+    assert shown and all(agent.fetch_rows(e.result_table)["total"] for e in shown)

@@ -16,6 +16,7 @@ dialect: sqlite
 time_key: etime
 tables:
   flows:
+    summary: One Flow Record per row.
     columns:
       proto: {type: INTEGER, enum: {6: TCP}}
       etime: {type: INTEGER, unit: epoch ms UTC}

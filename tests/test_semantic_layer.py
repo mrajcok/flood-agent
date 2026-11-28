@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
-from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.semantic_layer import Keyword, SemanticLayer
 
 REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
 
@@ -39,3 +40,158 @@ def test_the_system_prompt_says_what_a_restricted_column_means_and_which_columns
             "such a column, even without selecting it, and anything queried from that result, can only be downloaded "
             "encrypted.") in prompt
     assert "restricted: true" in prompt
+
+
+LABELLED = """\
+dialect: sqlite
+time_key: etime
+time_key_rule: Filter on etime.
+tables:
+  flows:
+    label: Label-Flows
+    keywords: [kw-netflow, {word: kw-gx, whole_word: true}]
+    summary: One Flow Record per row.
+    description: Flow detail.
+    columns:
+      proto: {type: INTEGER, enum: {6: TCP}}
+      etime: {type: INTEGER, unit: epoch ms UTC}
+  dns:
+    summary: One DNS record per row.
+    columns:
+      etime: {type: INTEGER, unit: epoch ms UTC}
+functions:
+  now: {signature: now(), description: The current time.}
+metrics:
+  rate:
+    tables: [flows]
+    description: Flow rate.
+    sql: COUNT(*) / 60
+  both:
+    tables: [flows, dns]
+    description: Joined.
+    sql: SELECT 1 FROM flows JOIN dns
+"""
+
+
+def labelled(tmp_path, text=LABELLED):
+    path = tmp_path / "layer.yaml"
+    path.write_text(text)
+    return SemanticLayer(path)
+
+
+def test_the_shared_part_is_the_dialect_and_time_key_then_the_functions_then_one_line_per_table(tmp_path):
+    assert labelled(tmp_path).shared_part() == """\
+dialect: sqlite
+time_key: etime
+time_key_rule: Filter on etime.
+functions:
+  now:
+    signature: now()
+    description: The current time.
+telemetry_tables:
+  flows: One Flow Record per row.
+  dns: One DNS record per row.
+"""
+
+
+def test_a_table_section_holds_that_tables_description_columns_and_enums_alone(tmp_path):
+    assert labelled(tmp_path).table_section("flows") == """\
+flows:
+  description: Flow detail.
+  columns:
+    proto:
+      type: INTEGER
+      enum:
+        6: TCP
+    etime:
+      type: INTEGER
+      unit: epoch ms UTC
+"""
+
+
+def test_each_metric_reports_the_tables_it_reads_and_renders_on_request(tmp_path):
+    layer = labelled(tmp_path)
+    assert layer.metric_tables() == {"rate": ("flows",), "both": ("flows", "dns")}
+    assert layer.metrics_section(["both"]) == """\
+metrics:
+  both:
+    description: Joined.
+    sql: SELECT 1 FROM flows JOIN dns
+"""
+    assert layer.metrics_section([]) == ""
+
+
+def test_the_shipped_join_metrics_report_both_of_their_tables():
+    assert SemanticLayer(REAL).metric_tables() == {
+        "bits_per_second": ("flows",), "packets_per_second": ("flows",), "top_talkers": ("flows",),
+        "top_names": ("dns_metadata",), "per_minute_series": ("flows",), "failure_rate": ("diameter",),
+        "timeouts_per_minute": ("diameter",), "flows_dns_join": ("flows", "dns_metadata"),
+        "flows_subscriber_join": ("flows", "diameter")}
+
+
+@pytest.mark.parametrize("tables", ["", "    tables: []\n", "    tables: [flows, nope]\n", "    tables: flows\n"])
+def test_a_metric_that_does_not_name_described_tables_is_refused(tmp_path, tables):
+    with pytest.raises(ValueError, match="metric 'rate'"):
+        labelled(tmp_path, LABELLED.replace("    tables: [flows]\n", tables))
+
+
+def test_the_whole_layer_renders_as_the_shared_part_then_every_table_section_then_every_metric(tmp_path):
+    layer = labelled(tmp_path)
+    assert layer.render() == (
+        layer.shared_part() + layer.table_section("flows") + layer.table_section("dns")
+        + layer.metrics_section(["rate", "both"]))
+
+
+def test_the_pieces_together_carry_everything_in_the_shipped_layer():
+    layer = SemanticLayer(REAL)
+    pieces = yaml.safe_load(layer.shared_part())
+    for table in layer.table_names():
+        pieces |= yaml.safe_load(layer.table_section(table))
+    metrics = yaml.safe_load(layer.metrics_section(layer.metric_tables()))["metrics"]
+    source = yaml.safe_load(REAL.read_text())
+    for key in ("dialect", "time_key", "time_key_rule", "time_key_example", "functions"):
+        assert pieces[key] == source[key]
+    for name, spec in source["tables"].items():
+        assert pieces[name] == {"description": spec["description"], "columns": spec["columns"]}
+        assert pieces["telemetry_tables"][name] == spec["summary"]
+    assert metrics == {name: {"description": m["description"], "sql": m["sql"]} for name, m in source["metrics"].items()}
+
+
+def test_a_table_has_a_label_and_keywords_some_of_them_whole_word(tmp_path):
+    layer = labelled(tmp_path)
+    assert layer.label("flows") == "Label-Flows"
+    assert layer.keywords("flows") == (Keyword("kw-netflow"), Keyword("kw-gx", whole_word=True))
+    assert layer.label("dns") == "dns" and layer.keywords("dns") == ()
+
+
+def test_no_label_or_keyword_is_ever_rendered(tmp_path):
+    layer = labelled(tmp_path)
+    for text in (layer.render(), layer.system_prompt()):
+        for hidden in ("Label-Flows", "kw-netflow", "kw-gx", "label:", "keywords:", "whole_word"):
+            assert hidden not in text
+
+
+@pytest.mark.parametrize("keywords", ["flow", "[1]", "[{word: gx, whole: true}]", "[{word: gx, whole_word: 'yes'}]"])
+def test_a_malformed_keyword_is_refused(tmp_path, keywords):
+    text = LABELLED.replace("[kw-netflow, {word: kw-gx, whole_word: true}]", keywords)
+    with pytest.raises(ValueError, match="keywords of table 'flows'"):
+        labelled(tmp_path, text)
+
+
+def test_every_shipped_table_has_its_label_and_keywords():
+    layer = SemanticLayer(REAL)
+    assert [layer.label(t) for t in layer.table_names()] == ["IPFIX", "DNS metadata", "Diameter"]
+    expected = {
+        "flows": {Keyword("flow"), Keyword("netflow"), Keyword("ipfix")},
+        "dns_metadata": {Keyword("dns", whole_word=True), Keyword("nxdomain")},
+        "diameter": {Keyword("diameter"), Keyword("imsi"), Keyword("subscriber"), Keyword("gx", whole_word=True)},
+    }
+    for table, keywords in expected.items():
+        assert keywords <= set(layer.keywords(table)), table
+
+
+def test_every_shipped_table_has_one_line_in_the_shared_part_naming_its_records():
+    lines = SemanticLayer(REAL).shared_part().split("telemetry_tables:\n")[1].splitlines()
+    assert [line.split(":")[0].strip() for line in lines] == ["flows", "dns_metadata", "diameter"]
+    for line, records in zip(lines, ("Flow Record", "DNS Response Record", "Diameter Transaction Record"), strict=True):
+        assert records in line

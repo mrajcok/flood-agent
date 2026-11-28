@@ -131,6 +131,17 @@ def ends_with_limit(sql: str) -> bool:
     return bool(words) and body[-1:].isdigit() and (words[-1] == "limit" or words[-2:] == ["limit", "offset"])
 
 
+def split_limit(sql: str) -> tuple[str, int | None]:
+    """The statement without its final `LIMIT n`, and `n`. As it was, with None, if it does not end that way, `n` is 0,
+    or it has an OFFSET (which a row cap cannot stand for)."""
+    found = re.search(r"\blimit\s+([0-9]+)\s*;?\s*\Z", sql, re.IGNORECASE)
+    if found and int(found[1]):
+        head = sql[: found.start()].rstrip()
+        if _scan(head)[0] + ["limit"] == _scan(sql)[0]:  # not a LIMIT written in a comment
+            return head, int(found[1])
+    return sql, None
+
+
 def _scan(sql: str) -> tuple[list[str], list[int]]:
     """Tokenise just enough to see past comments and quoted text.
 

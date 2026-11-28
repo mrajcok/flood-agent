@@ -35,6 +35,7 @@ from flood_agent.events import Event
 from flood_agent.model_choices import ModelChoices
 from flood_agent.notebook_store import COUNT_KIND as COUNT_KIND  # re-exported: the web layer does not import storage
 from flood_agent.notebook_store import NotebookStore
+from flood_agent.queries import split_limit
 from flood_agent.sql_cell_run import SqlCellRuns
 
 
@@ -171,7 +172,8 @@ class Notebooks:
         """Add a Cell of `kind` just after Cell `after` (`position` "after"), at the very top ("start") or at the
         end; returns its id. It starts with `draft` if given, else with the settings last Run for its kind: an AI
         Cell with that model and Effort if the model can still be used here (else the default model), a SQL Cell
-        with that row cap and `sql` (Open as SQL Cell). ValueError for an unknown kind or a Draft of another kind."""
+        with that row cap and `sql` (Open as SQL Cell), whose final `LIMIT n`, if any, becomes the row cap instead.
+        ValueError for an unknown kind or a Draft of another kind."""
         starting = self._starting_draft(kind, sql, draft)
         cells = self._known_notebook(notebook_id)
         before = None
@@ -197,7 +199,10 @@ class Notebooks:
                                      c.default_model)
         if kind == SQL:
             last = self._store.last_settings(SQL)
-            return replace(starting_sql_draft(SqlRunSettings.from_stored(last) if last else None), sql=sql)
+            fresh = starting_sql_draft(SqlRunSettings.from_stored(last) if last else None)
+            query, limit = split_limit(sql)
+            settings = fresh.settings if limit is None else replace(fresh.settings, max_rows=limit)
+            return replace(fresh, sql=query, settings=settings)
         if kind == MARKDOWN:
             return MarkdownDraft("", False, ())
         raise ValueError(f"unknown cell kind {kind!r}")

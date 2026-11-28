@@ -2,21 +2,20 @@
 - ability to share a copy of a notebook with another user
   - Export / Import of a notebook as JSON.
 - if a user types in IP addresses or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
-- AI cell: add a toggle (off by default) for prompt results/answers to go to the LLM. Are there cases we want the LLM to see the data? What if the data is sensitive? Maybe based on the table that was queried we might block this operation. I think we need a systems engineer to weigh in on this. This will likely get solved with the Chris H. project.
-  - should the sql cell should also have a "Send (query or results?) to AI" checkbox and be ticked by default?
-- Run all / Run all below. This is the start of the workflow idea, and #106 ruled it out.
-- more eval. In particular, there were eval errors with (I think) GLM-5.3. Can we adjust the prompts/semantic layer to get better ressults, or do we need to use a better model?
-- can the system prompt be made more lean?
-- how can we do some kind of progressive disclosure for the semantic layer? E.g. if an analyst is asking about IPFIX data, I don't want to include diameter schema information in the semantic layer part of the system prompt. Maybe Ocient's Defender already does this.
 
 # periodically
 - run /improve-codebase-architecture with Opus high
 
-# maybe
+# maybe / TBD
+- can the system prompt be made more lean?
+- more eval? In particular, there were eval errors with (I think) GLM-5.3. Can we adjust the prompts/semantic layer to get better results, or do we need to use a better model?
+- give each user a "computer"--i.e., a docker sandbox where LLM-generated code can run to analyze data
 - validate against the Vega-Lite v5 JSON schema in show_chart. This catches every structural mistake, but it adds a dependency and a large schema file.
 - ability to paste an image into the prompt and have it be processed by the LLM.
 - add the ability to add secondary indexes to a table
 - inform users of more efficient ways to write queries. E.g., if joining a small set of IP addresses, use IN rather than a lookup table join because the secondary indexes are faster.
+- AI cell: add a toggle (off by default) for prompt results/answers to go to the LLM. Are there cases we want the LLM to see the data? What if the data is sensitive? Maybe based on the table that was queried we might block this operation. I think we need a systems engineer to weigh in on this. This will likely get solved with the Chris H. project.
+  - should the sql cell also have a "Send query results to the LLM" checkbox and be un-checked by default? How about a send results table rows to the LLM?
 
 # Possible project names
 Acronym	Expansion	Best Vibe

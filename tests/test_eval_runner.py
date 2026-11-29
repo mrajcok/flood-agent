@@ -21,8 +21,8 @@ DONE = [TextChunk("done")]
 
 @pytest.fixture
 def semantic_layer_path() -> Path:
-    """The shipped Semantic Layer, which has keywords: a case's scope, which its queries are limited to, is what they
-    match in its question."""
+    """The shipped Semantic Layer, which has keywords: a case's scope, which its queries are limited to, is what
+    auto-tick suggests for its question below the cells above it."""
     return SHIPPED_SEMANTIC_LAYER
 
 
@@ -56,10 +56,12 @@ async def test_eval_run_leaves_no_mcp_server_processes_behind(telemetry_db, sema
     assert mcp_children() == []
 
 
-async def test_a_case_runs_with_the_scope_the_matcher_picks_from_its_question(
+async def test_a_case_runs_with_the_scope_the_app_would_tick_including_the_tables_behind_a_sql_cell_above(
     telemetry_db, semantic_layer_path, tmp_path
 ):
-    q = Question(id="dns-join", question="Which destination port had the most flow bytes? Ignore DNS.", sql=GOOD)
+    # The question's only keyword is "DNS": flows is behind the SQL Cell's Result Table.
+    q = Question(id="top-port", question="Which port in the table above has the most bytes? Ignore DNS.", sql=GOOD,
+                 above=[{"kind": "sql", "sql": "SELECT dport, SUM(bytes) AS total FROM flows GROUP BY dport"}])
     r, llm = await run_one([query(GOOD), DONE], telemetry_db, semantic_layer_path, tmp_path, question=q)
     addition, prompt = llm.calls[0][-2:]
     assert r.correct and prompt["content"] == q.question

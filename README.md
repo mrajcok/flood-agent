@@ -33,6 +33,15 @@ the Telemetry Database's timestamps so its latest record is the current time (th
 fixed week, and "the last hour" means the real last hour).
 Reload the page after a restart.
 
+To stop a running app, find the process listening on its port; its command line doesn't always name
+`flood_agent`:
+
+```
+ss -ltnp 'sport = :8000'     # the PID listening on the port; then kill <PID>
+fuser -k 8000/tcp            # or find and stop it in one step
+pgrep -af flood_agent        # processes by name, including the MCP server child; pkill -f flood_agent stops them
+```
+
 ### Users
 
 Every page and API needs a signed-in User, and the app does not start until `.env` lists at least one:
@@ -184,7 +193,7 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
   outside the scope as it was when that LLM step started is refused, so an added table is queried from the next step.
   A table's `label` and `keywords` are never sent to the LLM. A box is also ticked for you when the prompt has one of
   the table's keywords at the start of a word, or when a Result Table above came from the table, until you tick or
-  untick a box by hand; the eval ticks its Cells from the question's keywords.
+  untick a box by hand; the eval ticks its Cells the same way, from the question and the Cells above it.
 
 ## Eval set and runner (on demand, not CI)
 

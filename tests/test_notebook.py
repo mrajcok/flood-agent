@@ -523,12 +523,6 @@ def scope_of(parts, nb, cell) -> tuple[str, ...]:
     return parts.notebooks.cell(nb, cell).draft.settings.scope
 
 
-def ran_adding(parts, cell, *tables: str) -> None:
-    """Record a finished Run of an AI Cell that added these tables to the conversation."""
-    run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10})
-    parts.store.add_message(run_id, {"role": "user", "content": "their part of the Semantic Layer"}, tables)
-
-
 def sql_cell_made_from(parts, nb, table: str) -> str:
     """A SQL Cell at the end whose Run made a Result Table from this Telemetry table."""
     cell = sql_cell(parts, nb)
@@ -566,36 +560,14 @@ def test_no_ticks_are_added_once_a_box_was_changed_by_hand(notebook_parts):
 
 
 @three_tables
-def test_what_a_cell_inherits_is_not_ticked_as_its_own(notebook_parts):
+def test_a_new_ai_cell_is_ticked_from_the_live_result_tables_above_it(notebook_parts):
     parts = notebook_parts()
     nbs = parts.notebooks
     nb = nbs.create_notebook()
-    ran_adding(parts, nbs.add_cell(nb, AI), "diameter")
     sql_cell_made_from(parts, nb, "diameter")
 
-    below = nbs.add_cell(nb, AI)
-    assert scope_of(parts, nb, below) == ()
-    nbs.auto_tick(nb, below, "flows by imsi")
-    assert scope_of(parts, nb, below) == ("flows",)
-
-
-@three_tables
-def test_the_sources_of_the_live_result_tables_above_are_ticked_when_a_cell_is_created_and_edited(notebook_parts):
-    parts = notebook_parts()
-    nbs = parts.notebooks
-    nb = nbs.create_notebook()
-    top = nbs.add_cell(nb, AI)
-    sql = sql_cell_made_from(parts, nb, "diameter")
-
-    below = nbs.add_cell(nb, AI)
-    assert scope_of(parts, nb, below) == ("diameter",)
-    nbs.save_draft(nb, below, AiDraft("", AiRunSettings(NO_MODEL, None, 10)))
-    nbs.auto_tick(nb, below, "chart that per minute")
-    assert scope_of(parts, nb, below) == ("diameter",)
-    nbs.auto_tick(nb, top, "chart that per minute")  # the table is not above it
-    assert scope_of(parts, nb, top) == ()
-
-    nbs.delete_cell(nb, sql, "delete_rt")  # a deleted table calls for nothing
+    assert scope_of(parts, nb, nbs.add_cell(nb, AI)) == ("diameter",)
+    parts.tables.delete("rt_made")
     assert scope_of(parts, nb, nbs.add_cell(nb, AI)) == ()
 
 

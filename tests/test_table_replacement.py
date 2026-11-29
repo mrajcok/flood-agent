@@ -7,11 +7,12 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from conftest import DAY, Clock, ScriptedLLM
+from conftest import DAY, Clock, ScriptedLLM, table_made
 
 from flood_agent.catalog import CellRun, TableExpired
 from flood_agent.queries import QueryFailed
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
+from flood_agent.tool_outcome import Failed, Stopped
 
 HOUR = 3_600_000
 FIRST = "SELECT dport FROM flows ORDER BY dport"
@@ -29,10 +30,10 @@ def setup(build_agent, query_runner):
 
 
 def make_table(agent, sql, max_rows):
-    result = agent.replacement.runner.run(sql, max_rows, "First")
-    agent.tables.register_for(OWNER, result["result_table"], "First", result["columns"], "", result.get("truncated_to"),
+    result = table_made(agent.replacement.runner.run(sql, max_rows, "First"))
+    agent.tables.register_for(OWNER, result.result_table, "First", result.columns, "", result.truncated_to,
                               sql, max_rows)
-    return result["result_table"]
+    return result.result_table
 
 
 def described(table):
@@ -81,7 +82,8 @@ def test_a_failed_query_changes_nothing(setup):
     with pytest.raises(ReplacementFailed) as e:
         agent.replacement.replace(name, "SELECT nosuchcolumn FROM flows", 5)
 
-    assert not e.value.stopped and e.value.error and e.value.raw_error
+    failure = e.value.outcome
+    assert isinstance(failure, Failed) and failure.error and failure.raw_error
     assert described(agent.tables[name]) == before and stored_rows(agent, name) == rows
     assert tables_in_results_db(agent) == [name]
 
@@ -97,7 +99,7 @@ def test_a_stopped_query_changes_nothing(setup):
     with pytest.raises(ReplacementFailed) as e:
         agent.replacement.replace(name, slow, 5, stop=stop)
 
-    assert e.value.stopped
+    assert isinstance(e.value.outcome, Stopped)
     assert described(agent.tables[name]) == before and stored_rows(agent, name) == rows
     assert tables_in_results_db(agent) == [name]
 

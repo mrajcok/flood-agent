@@ -45,6 +45,7 @@ from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.sign_in import SignInConfig
 from flood_agent.table_replacement import TableReplacement
 from flood_agent.table_sources import Recorded
+from flood_agent.tool_outcome import Outcome, ResultTableMade
 from flood_agent.users import UserDatabases, parse_users, user_databases
 from flood_agent.web import create_app
 
@@ -476,6 +477,12 @@ class AgentForTest(Agent):
 
     def refresh_count(self, display_id: int) -> dict:
         return self.user.refresh_count(display_id)
+
+
+def table_made(outcome: Outcome) -> ResultTableMade:
+    """The Result Table a query runner's `run` made; the test fails if it failed or was stopped."""
+    assert isinstance(outcome, ResultTableMade), outcome
+    return outcome
 
 
 @pytest.fixture

@@ -17,6 +17,7 @@ from conftest import (
 from flood_agent import queries
 from flood_agent.events import TextDelta, TraceEntry, TurnEnd
 from flood_agent.llm import TextChunk, ToolCallChunk
+from flood_agent.tool_outcome import Failed
 
 
 async def run_one(make_agent, sql, max_result_rows=1000, **limits):
@@ -220,7 +221,7 @@ def test_bypassed_validation_cannot_write_via_run(query_runner, telemetry_db, mo
     monkeypatch.setattr(queries, "validate_select", lambda sql: sql)
     runner = query_runner()
     for sql in ["SELECT 1; DELETE FROM flows", "SELECT 1) ; DELETE FROM flows; --"]:
-        assert runner.run(sql, max_rows=1_000_000)["success"] is False
+        assert isinstance(runner.run(sql, max_rows=1_000_000), Failed)
     assert len(all_telemetry_values(telemetry_db)) > 10
 
 

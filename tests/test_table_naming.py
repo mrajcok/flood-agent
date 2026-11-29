@@ -7,6 +7,7 @@ from conftest import (
     ScriptedLLM,
     collect,
     databases_for_test,
+    table_made,
     tool_call,
 )
 
@@ -20,16 +21,16 @@ NAME = re.compile(r"rt_\d{8}_\d{6}(_\d+)?")
 def test_name_ignores_the_title(query_runner):
     runner = query_runner()
     for title in ["Top 10 dest IPs", "évil_name; DROP TABLE flows", ""]:
-        meta = runner.run(SQL, max_rows=1_000_000, title=title)
-        name = meta["result_table"]
+        meta = table_made(runner.run(SQL, max_rows=1_000_000, title=title))
+        name = meta.result_table
         assert NAME.fullmatch(name) and table_names.GENERATED_RE.fullmatch(name), name
-        assert f"results.{name} AS" in meta["executed_sql"]
+        assert meta.executed_sql and f"results.{name} AS" in meta.executed_sql
 
 
 def test_two_tables_in_the_same_second_get_distinct_names(query_runner, tmp_path, monkeypatch):
     monkeypatch.setattr(queries, "_timestamp", lambda: "20261101_230402")
     runner = query_runner()
-    a, b, c = (runner.run(SQL, max_rows=1_000_000, title=title)["result_table"]
+    a, b, c = (table_made(runner.run(SQL, max_rows=1_000_000, title=title)).result_table
                for title in ("Top ports", "Other title", "Top ports"))
     assert (a, b, c) == ("rt_20261101_230402", "rt_20261101_230402_2", "rt_20261101_230402_3")
     con = sqlite3.connect(databases_for_test(tmp_path).results_db)

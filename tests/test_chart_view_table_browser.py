@@ -13,7 +13,7 @@ def chart_page(live_page, build_agent):
         {"x": {"field": "dport", "type": "nominal"}, "y": {"field": "bytes", "type": "quantitative"}},
     )
     page = live_page(agent=build_agent(ScriptedLLM(*script)))
-    run_in_new_notebook(page, "chart it")
+    run_in_new_notebook(page, "chart it", scope=("flows",))
     expect(page.locator(".display.chart canvas, .display.chart svg.marks").first).to_be_visible()
     expect(page.locator(".drawer")).to_have_count(0)
     return page

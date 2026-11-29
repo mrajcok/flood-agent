@@ -180,10 +180,10 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
 - `semantic_layer.yaml` - hand-authored Semantic Layer. The system prompt carries what every table shares (with
   each table's one-line `summary`); a table's section, and each metric once all the `tables` it lists are in scope, are
   sent as a message when an AI Cell adds the table to its Semantic Layer scope (the boxes below its prompt), or as
-  the result of the LLM's `add_to_scope` call, which ticks the box. A table's `label` and `keywords` are never sent
-  to the LLM. A box is also ticked for you when the prompt has one of the table's keywords at the start of a word,
-  or when a Result Table above came from the table, until you tick or untick a box by hand; the eval ticks its
-  Cells from the question's keywords.
+  the result of the LLM's `add_to_scope` call, which ticks the box. A query of the LLM's that reads a Telemetry table
+  outside the scope is refused. A table's `label` and `keywords` are never sent to the LLM. A box is also ticked
+  for you when the prompt has one of the table's keywords at the start of a word, or when a Result Table above came
+  from the table, until you tick or untick a box by hand; the eval ticks its Cells from the question's keywords.
 
 ## Eval set and runner (on demand, not CI)
 

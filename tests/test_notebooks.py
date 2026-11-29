@@ -82,7 +82,7 @@ async def test_the_system_prompt_lists_tables_from_cells_above_and_the_cells_own
     )
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    a, b, c = (add_ai_cell(agent, nb, prompt=p) for p in "abc")
+    a, b, c = (add_ai_cell(agent, nb, prompt=p, scope=("flows",)) for p in "abc")
     for cell in (a, b, c):
         await run(agent, nb, cell)
 

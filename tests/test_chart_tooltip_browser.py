@@ -52,7 +52,7 @@ def chart_plot(page):
 
 def tooltip_on_hover(page):
     """Ask for the scripted chart, then sweep the pointer over the plot until a tooltip shows."""
-    run_in_new_notebook(page, "chart it")
+    run_in_new_notebook(page, "chart it", scope=("flows",))
     plot = chart_plot(page)
     tooltip = page.locator("#vg-tooltip-element.visible")
     box = settled_box(page, plot)
@@ -118,7 +118,7 @@ def test_a_line_chart_shows_the_nearest_points_tooltip_with_the_pointer_anywhere
         },
     )
     page = live_page(agent=build_agent(ScriptedLLM(*script)))
-    run_in_new_notebook(page, "chart it")
+    run_in_new_notebook(page, "chart it", scope=("flows",))
     plot = chart_plot(page)
     page.wait_for_function("() => { const v = Alpine.$data(document.querySelector('.display.chart')).view; return !!v && v.width() > 0; }")
 
@@ -195,7 +195,7 @@ def test_only_charts_with_a_time_axis_show_the_zoom_hint(live_page, build_agent)
     )
     for script, shown in ((bar_chart, False), (time_chart, True)):
         page = live_page(agent=build_agent(ScriptedLLM(*script)))
-        run_in_new_notebook(page, "chart it")
+        run_in_new_notebook(page, "chart it", scope=("flows",))
         chart_plot(page)
         hint = page.get_by_text("Ctrl+scroll to zoom, drag to pan, double-click to reset")
         expect(hint).to_be_visible(timeout=CHART_TIMEOUT) if shown else expect(hint).to_be_hidden()

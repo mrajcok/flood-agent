@@ -24,7 +24,7 @@ def ask(build_agent, web_client, *sqls, max_rows="1000"):
     llm = ScriptedLLM(*steps, [TextChunk("done")])
     agent = build_agent(llm, clock=clock, result_ttl_ms=DAY)
     client = web_client(agent)
-    run_in_notebook(client, "go", max_rows=max_rows)
+    run_in_notebook(client, "go", max_rows=max_rows, scope="flows")
     return client, agent, clock, llm, agent.tables.names()
 
 

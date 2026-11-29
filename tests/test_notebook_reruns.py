@@ -64,7 +64,7 @@ async def test_a_rerun_leaves_earlier_tables_out_of_every_system_prompt_but_keep
         [TextChunk("below")])
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    a, b = add_ai_cell(agent, nb, prompt="a"), add_ai_cell(agent, nb, prompt="b")
+    a, b = add_ai_cell(agent, nb, prompt="a", scope=("flows",)), add_ai_cell(agent, nb, prompt="b", scope=("flows",))
     await run(agent, nb, a)
     [old] = agent.tables.tables_of_run(a, latest_run(agent, nb, a)["id"])
     await run(agent, nb, a)

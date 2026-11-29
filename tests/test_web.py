@@ -27,7 +27,7 @@ def test_notebook_page_stream_and_row_endpoint(build_agent, web_client):
     page = client.get("/")
     assert page.status_code == 200 and "htmx" in page.text and "alpinejs" in page.text
 
-    nb, cell, body = ask(client, "show bytes by port")
+    nb, cell, body = ask(client, "show bytes by port", scope="flows")
     assert "show bytes by port" in client.get(f"/n/{nb}").text
     assert "event: text" in body and "Here you go." in body
     assert "event: display" in body and "event: end" in body
@@ -67,7 +67,7 @@ def test_app_startup_fails_when_the_mcp_server_cannot_start(build_agent, monkeyp
 
 
 def _rows_url_after_showing(client, max_rows):
-    _, _, body = ask(client, "show", max_rows=max_rows)
+    _, _, body = ask(client, "show", max_rows=max_rows, scope="flows")
     return body.split('data-rows-url="')[1].split('"')[0]
 
 

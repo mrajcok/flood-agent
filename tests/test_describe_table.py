@@ -12,7 +12,7 @@ __all__ = ["ScriptedLLM"]
 
 async def describe_from_other_notebook(agent, llm, name):
     llm.steps = [[ToolCallChunk(id="c1", name="describe_table", arguments=json.dumps({"name": name}))], [TextChunk("ok")]]
-    await collect(agent, f"describe {name}")
+    await collect(agent, f"describe {name}", scope=("flows",))
     return last_tool_result(llm.calls[-1])
 
 
@@ -52,7 +52,7 @@ async def test_expired_table_is_denied_to_other_notebooks_without_leaking(make_a
     agent, llm, _, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)
     clock.ms += HOUR + 1
     llm.steps = [[tool_call("run_query", sql=f"SELECT * FROM {name}", title="late")], [TextChunk("sorry")]]
-    await collect(agent, "use it")
+    await collect(agent, "use it", scope=("flows",))
     result = last_tool_result(llm.calls[-1])
     assert result["success"] is False and name not in str(result)
 
@@ -64,10 +64,10 @@ async def test_the_querying_notebook_owns_the_new_table_not_the_source(make_agen
         [tool_call("run_query", sql=f"SELECT dport FROM {name}", title="derived")],
         [TextChunk("ok")],
     ]
-    await collect(agent, "derive", other)
+    await collect(agent, "derive", other, scope=("flows",))
     derived = last_tool_result(llm.calls[-1])["result_table"]
     llm.steps = [[TextChunk("hi")]]
-    await collect(agent, "again", other)
+    await collect(agent, "again", other, scope=("flows",))
     system = llm.calls[-1][0]["content"]
     assert derived in system and f"- {name} " not in system
 
@@ -89,7 +89,7 @@ async def test_show_table_and_show_chart_on_a_lookup_table_say_it_cannot_be_show
         [tool_call("show_table", "c1", result_table="lookup_hosts"), tool_call("show_chart", "c2", vega_lite_spec=chart)],
         [TextChunk("ok")],
     ]
-    await collect(agent, "show it")
+    await collect(agent, "show it", scope=("flows",))
     tool_results = [json.loads(m["content"]) for m in llm.calls[-1] if m["role"] == "tool"]
     assert len(tool_results) == 2
     assert all("Lookup Table" in r["error"] and "cannot be shown" in r["error"] for r in tool_results)
@@ -109,7 +109,7 @@ async def test_a_table_whose_retention_ends_mid_turn_is_refused_by_the_next_quer
         [tool_call("show_table", "c3", result_table=name)],
         [TextChunk("ok")],
     ]
-    await collect(agent, "use it")
+    await collect(agent, "use it", scope=("flows",))
     results = [json.loads(m["content"]) for m in llm.calls[-1] if m["role"] == "tool"]
     assert [r["success"] for r in results] == [True, False, False]
     assert all(name not in json.dumps(r) for r in results[1:])
@@ -125,7 +125,7 @@ async def test_a_renamed_table_is_shown_charted_and_described_as_lower_case_what
          ToolCallChunk(id="c3", name="describe_table", arguments=json.dumps({"name": "MYTABLE"}))],
         [TextChunk("ok")],
     ]
-    await collect(agent, "show it")
+    await collect(agent, "show it", scope=("flows",))
     results = [json.loads(m["content"]) for m in llm.calls[-1] if m["role"] == "tool"]
     assert all(r["success"] for r in results)
     assert results[0]["display"]["result_table"] == "mytable" == results[1]["display"]["result_table"]

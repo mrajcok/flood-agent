@@ -42,6 +42,7 @@ def test_a_rerun_lists_the_earlier_tables_collapsed_and_delete_all_clears_them(l
     page = live_page(agent=build_agent(llm))
     cell = open_notebook(page)
     cell.get_by_label("Prompt").fill("ports")
+    cell.get_by_label("flows", exact=True).check()
     cell.get_by_role("button", name="Run").click()
     expect(cell.locator(".reply")).to_contain_text("one")
     expect(cell.get_by_text("Tables from earlier runs")).to_have_count(0)

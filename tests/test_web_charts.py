@@ -30,7 +30,7 @@ def test_chart_display_is_streamed_and_rows_served_from_chart_endpoint(build_age
         [TextChunk("chart")],
     )
     client = web_client(build_agent(llm))
-    _, _, body = ask(client, "chart bytes")
+    _, _, body = ask(client, "chart bytes", scope="flows")
 
     assert "event: display" in body and "vegaEmbed" in body
     chart_url = body.split("/api/results/")[1].split("/chart-rows")[0]
@@ -79,7 +79,7 @@ def test_reopening_rerenders_chart_display(build_agent, web_client):
         [TextChunk("chart")],
     )
     client = web_client(build_agent(llm))
-    nb, _, _ = ask(client, "chart bytes")
+    nb, _, _ = ask(client, "chart bytes", scope="flows")
 
     restarted = web_client(build_agent(ScriptedLLM()))
     page = restarted.get(f"/n/{nb}").text

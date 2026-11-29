@@ -80,8 +80,23 @@ def sources_of(con: sqlite3.Connection, query: str, authorize: Authorizer, recor
     return None
 
 
-def _opened(con: sqlite3.Connection, query: str, authorize: Authorizer) -> set[tuple[str, str]]:
-    """The (database, table) pairs compiling `query` shows it reads."""
+def telemetry_reads(con: sqlite3.Connection, query: str, authorize: Authorizer) -> frozenset[str]:
+    """The Telemetry Database tables (names folded by `fold`) that `query` itself reads: not those a table in the results
+    database was made from. It is compiled (not run) on `con` under `authorize`, and `con` is left without an
+    authorizer. Unlike `sources_of`, anything else the query reaches that is not recognised is passed over, so that it
+    cannot hide a Telemetry table. A query that cannot be compiled raises `sqlite3.Error`."""
+    opened = _opened(con, query, authorize, strict=False)
+    return frozenset(table for database, table in opened if database == _TELEMETRY and not table.startswith("sqlite_"))
+
+
+def _opened(con: sqlite3.Connection, query: str, authorize: Authorizer, strict: bool = True) -> set[tuple[str, str]]:
+    """The (database, table) pairs compiling `query` shows it reads. Something it reaches that is not recognised raises
+    `_Unrecognised`; with `strict` False it is left out instead."""
+
+    def unrecognised(what: str) -> None:
+        if strict:
+            raise _Unrecognised(what)
+
     asked: set[tuple[str | None, str, str, str | None]] = set()
 
     def record(action, arg1, arg2, database, source):
@@ -117,22 +132,23 @@ def _opened(con: sqlite3.Connection, query: str, authorize: Authorizer) -> set[t
         if opcode in _DATABASE_OPENS:
             database = databases.get(p3, "")
             if p5 & _P2_IS_REGISTER or (database, p2) not in roots:  # a schema table's root page is not listed
-                raise _Unrecognised(f"{opcode} of no known table")
-            opened.add((database, roots[database, p2]))
+                unrecognised(f"{opcode} of no known table")
+            else:
+                opened.add((database, roots[database, p2]))
         elif opcode in _OTHER_ACCESS or ("open" in opcode.lower() and opcode not in _TRANSIENT_OPENS):
-            raise _Unrecognised(f"the program uses {opcode}")  # VOpen: a virtual table or table function
+            unrecognised(f"the program uses {opcode}")  # VOpen: a virtual table or table function
 
     for database, name, column, source in asked:
         # No database is named when only a table's rows matter, and then the name may also be a CTE's.
         within = (_TELEMETRY, _OWN) if database is None else (fold(database),)
         named = {(d, fold(name)) for d in within} & tables
         if not named and (column or fold(name).startswith("sqlite_")):
-            raise _Unrecognised("a read of no known table")
+            unrecognised("a read of no known table")
         opened |= named
         if source is not None:  # a view (or a CTE, which `views` does not hold) the read was made through
             opened |= {(d, fold(source)) for d in (_TELEMETRY, _OWN)} & views
 
     for database, table in opened:
         if table.startswith("sqlite_") or (database == _OWN and (database, table) in views):
-            raise _Unrecognised("a schema table or a view of the User's")
+            unrecognised("a schema table or a view of the User's")
     return opened

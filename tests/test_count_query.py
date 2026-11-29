@@ -41,7 +41,7 @@ async def test_agent_turn_gives_llm_the_count_and_creates_no_result_table(make_a
         [tool_call("run_count_query", sql="SELECT COUNT(*) FROM flows", title="T")], [TextChunk("There are 3 flows.")]
     )
     agent = await make_agent(llm)
-    events = await collect(agent, "how many flows?")
+    events = await collect(agent, "how many flows?", scope=("flows",))
     assert "run_count_query" in llm.tools_seen_names
     assert last_tool_result(llm.calls[1]) == {"success": True, "count": 3}
     assert not any(type(e).__name__ == "DisplayEvent" for e in events)
@@ -65,5 +65,5 @@ async def test_large_count_stated_in_reply_is_not_flagged(make_agent):
 
     cross = "SELECT COUNT(*) FROM " + ", ".join(f"flows t{i}" for i in range(9))  # 3**9 = 19683
     llm = ScriptedLLM([tool_call("run_count_query", sql=cross, title="T")], [TextChunk("There are 19,683 rows.")])
-    events = await collect(await make_agent(llm), "how many?")
+    events = await collect(await make_agent(llm), "how many?", scope=("flows",))
     assert not any(type(e).__name__ == "FlagEvent" for e in events)

@@ -71,7 +71,7 @@ async def test_a_value_in_the_query_sent_with_the_same_reply_is_not_flagged(make
          tool_call("run_query", sql=bounded, title="t")],
         [TextChunk("Done.")],
     )
-    events = await collect(await make_agent(llm), "top ports in the last hour?")
+    events = await collect(await make_agent(llm), "top ports in the last hour?", scope=("flows",))
     assert flags_of(events) == ["203.0.113.99"]  # still flagged: not in the query
 
 
@@ -81,7 +81,7 @@ async def test_row_count_in_query_metadata_is_not_flagged(make_agent):
         [tool_call("run_query", sql="SELECT * FROM flows", title="t")],
         lambda msgs: [TextChunk(f"Got {last_tool_result(msgs)['row_count']} rows.")],
     )
-    events = await collect(await make_agent(llm), "show flows")
+    events = await collect(await make_agent(llm), "show flows", scope=("flows",))
     assert flags_of(events) == []
 
 

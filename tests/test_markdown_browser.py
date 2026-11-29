@@ -41,7 +41,7 @@ def check_rendered(turn):
 
 def test_reply_markdown_is_rendered_and_sanitised_live_and_from_history(live_page, build_agent):
     page = live_page(agent=build_agent(ScriptedLLM(*script())))
-    cell = run_in_new_notebook(page, "what fixed it?")
+    cell = run_in_new_notebook(page, "what fixed it?", scope=("flows",))
     expect(cell.locator(".cell-foot")).to_be_visible()  # the run is done
     check_rendered(cell)
 

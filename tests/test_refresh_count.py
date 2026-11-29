@@ -22,7 +22,7 @@ def ask(build_agent, web_client, sql=RECENT_COUNT):
     llm = ScriptedLLM([tool_call("run_count_query", sql=sql, title="Recent flows")], [TextChunk("Two flows.")])
     agent = build_agent(llm, clock=clock)
     client = web_client(agent)
-    nb, _, _ = run_in_notebook(client, "go")
+    nb, _, _ = run_in_notebook(client, "go", scope="flows")
     display_id = int(re.search(r'data-display-id="(\d+)"', client.get(f"/n/{nb}").text).group(1))
     return client, agent, clock, llm, nb, display_id
 

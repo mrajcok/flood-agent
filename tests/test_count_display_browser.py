@@ -19,7 +19,7 @@ def test_count_display_shows_title_number_and_as_of_in_reply_order_and_survives_
         [TextChunk("Done counting.")],
     )
     page = live_page(agent=build_agent(llm))
-    run_in_new_notebook(page, "how many flows?")
+    run_in_new_notebook(page, "how many flows?", scope=("flows",))
     reply = page.locator(".reply")
     expect(reply.get_by_text("Done counting.")).to_be_visible()
     expect(page.locator(".cell-foot")).to_be_visible()  # the run is done
@@ -46,7 +46,7 @@ def ask_for_recent_count(build_agent, live_page, monkeypatch):
     llm = ScriptedLLM([tool_call("run_count_query", sql=RECENT_COUNT, title="Recent")], [TextChunk("Counted.")])
     agent = build_agent(llm, clock=clock)
     page = live_page(agent=agent)
-    run_in_new_notebook(page, "recent flows")
+    run_in_new_notebook(page, "recent flows", scope=("flows",))
     expect(page.locator(".reply", has_text="Counted.")).to_be_visible()
     expect(page.locator(".cell-foot")).to_be_visible()  # the run is done
     return agent, clock, page

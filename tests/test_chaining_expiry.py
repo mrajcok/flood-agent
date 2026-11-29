@@ -24,14 +24,14 @@ async def run_first(make_agent, request="bytes per port please", **cfg):
     llm = ScriptedLLM([tool_call("run_query", sql=BY_PORT, title="Bytes per port")], [TextChunk("done")])
     agent = await make_agent(llm, **cfg)
     nb = agent.notebooks.create_notebook()
-    await collect(agent, request, nb)
+    await collect(agent, request, nb, scope=("flows",))
     return agent, llm, nb, last_tool_result(llm.calls[1])["result_table"]
 
 
 async def test_follow_up_prompt_lists_result_table_schema_title_and_request(make_agent):
     agent, llm, nb, name = await run_first(make_agent)
     llm.steps = [[TextChunk("ok")]]
-    await collect(agent, "now break that down", nb)
+    await collect(agent, "now break that down", nb, scope=("flows",))
     system = llm.calls[2][0]["content"]
     assert name in system and "Bytes per port" in system
     assert "bytes per port please" in system
@@ -45,7 +45,7 @@ async def test_follow_up_query_can_select_from_previous_result_table(make_agent)
         lambda msgs: [tool_call("show_table", result_table=last_tool_result(msgs)["result_table"])],
         [TextChunk("ok")],
     ]
-    events = await collect(agent, "only the big ones", nb)
+    events = await collect(agent, "only the big ones", nb, scope=("flows",))
     d = next(e for e in events if isinstance(e, DisplayEvent))
     assert agent.fetch_rows(d.result_table)["rows"] == [[8443]]
 
@@ -56,7 +56,7 @@ async def test_another_notebooks_live_result_table_is_unlisted_but_queryable(mak
         [tool_call("run_query", sql=f"SELECT dport FROM {name} WHERE total_bytes > 600000", title="peek")],
         [TextChunk("ok")],
     ]
-    await collect(agent, "other notebook question")
+    await collect(agent, "other notebook question", scope=("flows",))
     system = llm.calls[2][0]["content"]
     assert name not in system and "describe_table" in system
     assert last_tool_result(llm.calls[3])["success"] is True
@@ -69,7 +69,7 @@ async def test_chained_cells_never_leak_telemetry_values(make_agent, telemetry_d
         lambda msgs: [tool_call("show_table", result_table=last_tool_result(msgs)["result_table"])],
         [TextChunk("shown")],
     ]
-    await collect(agent, "show it again", nb)
+    await collect(agent, "show it again", nb, scope=("flows",))
     values = {v for v in all_telemetry_values(telemetry_db) if len(v) >= 4} | {"1111111", "555321"}
     for call in llm.calls:
         for m in call:
@@ -84,7 +84,7 @@ async def test_result_tables_expire_after_retention_from_creation_despite_later_
     clock.ms += HOUR - 1
     assert agent.fetch_rows(name)["rows"]  # still live
     llm.steps = [[TextChunk("hi")]]
-    await collect(agent, "later activity", nb)  # does not extend the table's life
+    await collect(agent, "later activity", nb, scope=("flows",))  # does not extend the table's life
     clock.ms += 2
     with pytest.raises(Exception) as exc:
         agent.fetch_rows(name)
@@ -96,7 +96,7 @@ async def test_querying_a_table_from_a_cell_does_not_extend_its_life(make_agent)
     agent, llm, nb, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)
     clock.ms += HOUR - 10
     llm.steps = [[tool_call("run_query", sql=f"SELECT * FROM {name}", title="again")], [TextChunk("ok")]]
-    await collect(agent, "use it", nb)
+    await collect(agent, "use it", nb, scope=("flows",))
     clock.ms += 20
     with pytest.raises(Exception) as exc:
         agent.fetch_rows(name)
@@ -111,7 +111,7 @@ async def test_expired_table_is_gone_from_prompt_and_unqueryable(make_agent):
         [tool_call("run_query", sql=f"SELECT * FROM {name}", title="late")],
         [TextChunk("sorry")],
     ]
-    await collect(agent, "use the old one", nb)
+    await collect(agent, "use the old one", nb, scope=("flows",))
     assert name not in llm.calls[2][0]["content"]
     assert last_tool_result(llm.calls[3])["success"] is False
 
@@ -124,7 +124,7 @@ def test_expired_display_renders_expired_and_rows_endpoint_gives_410(build_agent
         [TextChunk("here")],
     )
     client = web_client(build_agent(llm, clock=clock, result_ttl_ms=HOUR))
-    nb, _, body = ask(client, "ports")
+    nb, _, body = ask(client, "ports", scope="flows")
     rows_url = body.split('data-rows-url="')[1].split('"')[0]
     assert client.get(rows_url).status_code == 200
 
@@ -154,7 +154,7 @@ async def test_same_run_chain_selects_from_table_created_earlier_in_the_run(make
         [TextChunk("ok")],
     )
     agent = await make_agent(llm)
-    events = await collect(agent, "big ports")
+    events = await collect(agent, "big ports", scope=("flows",))
     d = next(e for e in events if isinstance(e, DisplayEvent))
     assert agent.fetch_rows(d.result_table)["rows"] == [[8443]]
 
@@ -208,11 +208,11 @@ async def test_expired_table_is_dropped_when_a_new_notebook_starts_not_on_a_late
     clock.ms += HOUR + 1
 
     llm.steps = [[TextChunk("ok")]]
-    await collect(agent, "same notebook", nb)
+    await collect(agent, "same notebook", nb, scope=("flows",))
     assert name in _physical(agent)  # a cell run does not sweep
 
     llm.steps = [[TextChunk("ok")]]
-    await collect(agent, "fresh start")
+    await collect(agent, "fresh start", scope=("flows",))
     assert name not in _physical(agent)
     with pytest.raises(Exception, match="expired"):
         agent.fetch_rows(name)  # dropped but still registered, so it reads as expired, not unknown

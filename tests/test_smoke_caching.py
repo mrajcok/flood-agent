@@ -1,8 +1,11 @@
 """The caching smoke check's verdict logic (the script itself calls the real API and is run by hand)."""
 
 import json
+from pathlib import Path
 
 import httpx
+import pytest
+from conftest import SHIPPED_SEMANTIC_LAYER
 from pydantic import SecretStr
 
 from flood_agent.config import Settings
@@ -154,6 +157,13 @@ class SimulatedProvider(httpx.AsyncBaseTransport):
                 {"sql": "SELECT COUNT(*) FROM flows", "title": "flows"})}}
             delta = {"tool_calls": [call]}
         return httpx.Response(200, content=_sse({"choices": [{"delta": delta, "finish_reason": "stop"}]}, {"usage": usage, "choices": []}))
+
+
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer, which has keywords: the first question's put flows, which the provider queries, in
+    scope."""
+    return SHIPPED_SEMANTIC_LAYER
 
 
 def _settings(telemetry_db, semantic_layer_path, tmp_path):

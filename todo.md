@@ -9,7 +9,7 @@
 # maybe / TBD
 - can the system prompt be made more lean?
 - more eval? In particular, there were eval errors with (I think) GLM-5.3. Can we adjust the prompts/semantic layer to get better results, or do we need to use a better model?
-- give each user a "computer"--i.e., a docker sandbox where LLM-generated code can run to analyze data
+- give each user a "computer"--i.e., a docker sandbox where LLM-generated code can run to analyze data in a result table. This could be tricky: how could we ensure the LLM never sees the data?
 - validate against the Vega-Lite v5 JSON schema in show_chart. This catches every structural mistake, but it adds a dependency and a large schema file.
 - ability to paste an image into the prompt and have it be processed by the LLM.
 - add the ability to add secondary indexes to a table

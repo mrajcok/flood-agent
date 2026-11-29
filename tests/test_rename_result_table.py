@@ -31,7 +31,7 @@ def make(build_agent, web_client, *followups):
         [tool_call("run_query", sql=BY_PORT, title="Bytes per port")],
         table, chart, [TextChunk("here")], *followups)
     client = web_client(build_agent(llm))
-    nb, _, _ = run_in_notebook(client, "ports")
+    nb, _, _ = run_in_notebook(client, "ports", scope="flows")
     return client, nb, seen["t"]
 
 

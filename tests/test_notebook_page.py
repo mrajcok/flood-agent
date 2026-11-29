@@ -22,9 +22,9 @@ def new_notebook(client) -> tuple[str, str]:
     return nb, re.search(r'data-cell-id="(\w+)"', page).group(1)
 
 
-def run_cell(client, nb, cell, prompt="show me ports", model=SONNET, effort="high", max_rows="1000"):
+def run_cell(client, nb, cell, prompt="show me ports", model=SONNET, effort="high", max_rows="1000", scope=()):
     fragment = client.post(f"/n/{nb}/cells/{cell}/run", data={
-        "prompt": prompt, "model": model, "effort": effort, "max_rows": max_rows})
+        "prompt": prompt, "model": model, "effort": effort, "max_rows": max_rows, "scope": list(scope)})
     assert fragment.status_code == 200
     stream = client.get(f"/n/{nb}/cells/{cell}/stream").text
     return fragment.text, stream, client.get(f"/n/{nb}/cells/{cell}").text
@@ -81,7 +81,7 @@ def test_running_a_cell_streams_the_answer_and_its_footer_shows_the_run(build_ag
     client = web_client(build_agent(llm))
     nb, cell = new_notebook(client)
 
-    started, stream, done = run_cell(client, nb, cell)
+    started, stream, done = run_cell(client, nb, cell, scope=("flows",))
 
     assert f"/n/{nb}/cells/{cell}/stream" in started and "[*]" in started
     assert "event: live-step" in stream and "LLM call 1" in stream
@@ -174,7 +174,7 @@ def test_a_cells_draft_is_saved_and_shown_when_the_page_is_opened_again(build_ag
 
 def test_a_notebook_survives_a_restart_with_its_answer_display_and_sidebar_entry(build_agent, web_client):
     client = web_client(build_agent(ScriptedLLM(*table_script())))
-    nb, _, _ = ask(client, "top ports by bytes")
+    nb, _, _ = ask(client, "top ports by bytes", scope="flows")
 
     restarted = web_client(build_agent(ScriptedLLM()))  # new app, same files
     home = restarted.get("/").text
@@ -188,11 +188,11 @@ def test_a_notebook_survives_a_restart_with_its_answer_display_and_sidebar_entry
 
 def test_a_cell_run_after_a_restart_is_sent_the_cells_above(build_agent, web_client):
     client = web_client(build_agent(ScriptedLLM(*table_script())))
-    nb, _, _ = ask(client, "first question")
+    nb, _, _ = ask(client, "first question", scope="flows")
 
     second = ScriptedLLM([TextChunk("ok")])
     restarted = web_client(build_agent(second))
-    ask(restarted, "second question", nb)
+    ask(restarted, "second question", nb, scope="flows")
     sent = second.all_sent_text()
     assert "first question" in sent and "second question" in sent
 
@@ -200,8 +200,8 @@ def test_a_cell_run_after_a_restart_is_sent_the_cells_above(build_agent, web_cli
 def test_notebooks_are_separate_in_what_a_cell_is_sent_and_in_the_tables_shown(build_agent, web_client):
     llm = ScriptedLLM(*table_script("first reply"), *table_script("second reply"))
     client = web_client(build_agent(llm))
-    one, _, body1 = ask(client, "alpha question")
-    two, _, body2 = ask(client, "beta question")
+    one, _, body1 = ask(client, "alpha question", scope="flows")
+    two, _, body2 = ask(client, "beta question", scope="flows")
     assert one != two
     assert not any("alpha question" in str(m.get("content")) for m in llm.calls[-1])
 

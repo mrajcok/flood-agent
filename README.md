@@ -33,6 +33,15 @@ the Telemetry Database's timestamps so its latest record is the current time (th
 fixed week, and "the last hour" means the real last hour).
 Reload the page after a restart.
 
+To stop a running app, find the process listening on its port; its command line doesn't always name
+`flood_agent`:
+
+```
+ss -ltnp 'sport = :8000'     # the PID listening on the port; then kill <PID>
+fuser -k 8000/tcp            # or find and stop it in one step
+pgrep -af flood_agent        # processes by name, including the MCP server child; pkill -f flood_agent stops them
+```
+
 ### Users
 
 Every page and API needs a signed-in User, and the app does not start until `.env` lists at least one:

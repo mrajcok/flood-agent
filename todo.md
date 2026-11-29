@@ -1,5 +1,5 @@
 # work items
-- if a user types in IP addresses or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
+- if a user types in IP addresses, CIDR blocks or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
 
 # periodically
 - run /improve-codebase-architecture with Opus high

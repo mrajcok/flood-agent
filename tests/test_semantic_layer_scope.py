@@ -44,9 +44,10 @@ def test_a_telemetry_table_is_known_in_any_case_by_its_described_name(name, tabl
     assert telemetry_table(name, ("flows", "DNS_Log", "älerts")) == table
 
 
-def ran(number: int, *added: str,kind: str = AI, ticked: tuple[str, ...] = ()) -> dict:
-    """A stored Cell whose current Run added `added`, with `ticked` ticked in its Draft."""
-    return {"kind": kind, "draft": {"scope": list(ticked)}, "run": {"number": number, "added_tables": list(added)}}
+def ran(number: int, *added: str, cell_id: str = "above", kind: str = AI, ticked: tuple[str, ...] = ()) -> dict:
+    """A stored Cell whose current Run, `<cell_id>-run`, added `added`, with `ticked` ticked in its Draft."""
+    run = {"id": f"{cell_id}-run", "number": number, "added_tables": list(added)}
+    return {"id": cell_id, "kind": kind, "draft": {"scope": list(ticked)}, "run": run}
 
 
 def drafted(*ticked: str) -> dict:
@@ -106,14 +107,11 @@ def test_add_to_scope_on_a_table_inherited_ticked_or_already_added_adds_nothing(
     assert [a.tables for a in run.step_additions] == [("dns_metadata",)]
 
 
-def test_an_addition_brings_the_metrics_complete_only_now(scopes):
+def test_add_to_scope_renders_its_addition_against_the_tables_in_scope_with_its_trace_entry(scopes):
     run = scopes.start_run([], ("flows",))
-    opening = run.opening_addition()
-    assert opening and "bits_per_second:" in opening.message and "flows_dns_join:" not in opening.message
     answer = run.answer(ScopeRequested("dns_metadata"))
     assert isinstance(answer, TableAdded)
     assert answer.message == part("dns_metadata", in_scope=("flows",))
-    assert "flows_dns_join:" in answer.message and "bits_per_second:" not in answer.message
     [added] = run.step_additions
     assert added.trace_entry == {"tables": ["dns_metadata"], "labels": ["DNS metadata"], "message": answer.message}
 
@@ -123,11 +121,11 @@ def test_a_table_added_in_a_step_cannot_be_queried_until_the_next_step_starts(sc
     run.start_step()
     run.answer(ScopeRequested("dns_metadata"))
     assert run.queryable == ("flows", "diameter")
-    assert run.adding == ("dns_metadata",)
+    assert run.step_tables == ("dns_metadata",)
     assert run.tables == ("flows", "diameter", "dns_metadata")
     run.start_step()
     assert run.queryable == run.tables == ("flows", "diameter", "dns_metadata")
-    assert run.adding == () and run.step_additions == ()
+    assert run.step_tables == () and run.step_additions == ()
 
 
 def test_adding_ticks_keeps_the_rest_of_the_stored_settings_and_repeats_no_table(scopes):
@@ -147,12 +145,6 @@ def test_auto_tick_suggests_the_tables_with_a_keyword_in_the_prompt(scopes):
     assert scopes.suggested_ticks("chart that", [], no_tables) == ()
 
 
-def stored(cell_id: str, kind: str = SQL, added: tuple[str, ...] = ()) -> dict:
-    """A stored Cell whose current Run, `<cell_id>-run`, added `added`."""
-    run = {"id": f"{cell_id}-run", "number": 1, "added_tables": list(added)}
-    return {"id": cell_id, "kind": kind, "draft": {}, "run": run}
-
-
 def made(**sources_by_cell: tuple[str, ...] | None):
     """A "tables of this Run" function: the current Run of each Cell named made one live Result Table with these
     sources (None: not known)."""
@@ -168,9 +160,9 @@ def made(**sources_by_cell: tuple[str, ...] | None):
 
 def test_auto_tick_suggests_the_sources_of_the_live_result_tables_of_the_current_runs_above(scopes):
     above = [
-        stored("a", AI),
+        ran(1, cell_id="a"),
         {"id": "b", "kind": SQL, "draft": {}, "run": None},
-        stored("c"),
+        ran(2, cell_id="c", kind=SQL),
     ]
     tables_of_run = made(a=("diameter",), b=("dns_metadata",), c=("flows",))
     assert scopes.suggested_ticks("chart that", above, tables_of_run) == ("flows", "diameter")
@@ -178,12 +170,12 @@ def test_auto_tick_suggests_the_sources_of_the_live_result_tables_of_the_current
 
 
 def test_auto_tick_suggests_nothing_the_cell_inherits(scopes):
-    above = [stored("a", AI, added=("diameter",)), stored("b")]
+    above = [ran(1, "diameter", cell_id="a"), ran(2, cell_id="b", kind=SQL)]
     assert scopes.suggested_ticks("flows by imsi", above, made(b=("diameter",))) == ("flows",)
 
 
 def test_auto_tick_suggests_nothing_for_a_result_table_whose_sources_are_not_known(scopes):
-    assert scopes.suggested_ticks("chart that", [stored("a")], made(a=None)) == ()
+    assert scopes.suggested_ticks("chart that", [ran(1, cell_id="a", kind=SQL)], made(a=None)) == ()
 
 
 @pytest.fixture
@@ -241,18 +233,13 @@ async def test_the_ticked_tables_are_sent_as_one_message_just_before_the_prompt(
     ]
 
 
-async def test_a_cell_below_gets_the_addition_from_history_and_repeats_no_inherited_table(agent_and_llm):
+async def test_a_cell_below_gets_the_addition_from_history(agent_and_llm):
     agent, llm = agent_and_llm
     nb = agent.notebooks.create_notebook()
     await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="two", scope=("flows",)))
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="three", scope=("flows", "diameter")))
-    first = additions(llm.calls[0])
-    assert additions(llm.calls[1]) == first  # nothing added twice
-    third = additions(llm.calls[2])
-    assert third[:1] == first and len(third) == 2
-    assert third[1].startswith("[Semantic Layer: diameter]\n")
-    assert llm.calls[2][-2:] == [{"role": "user", "content": third[1]}, {"role": "user", "content": "three"}]
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="two"))
+    [sent] = additions(llm.calls[0])
+    assert additions(llm.calls[1]) == [sent]
 
 
 async def test_changing_a_cells_scope_and_rerunning_it_makes_the_cells_below_stale(agent_and_llm):

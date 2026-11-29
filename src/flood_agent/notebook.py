@@ -144,8 +144,8 @@ class Notebooks:
         whether it is Stale."""
         cells = self._known_notebook(notebook_id)
         return NotebookPage(notebook_id, self._store.title_of(notebook_id), tuple(
-            PageCell(self._typed(c), c["run"], stale, self._inherited(c, cells[:i]))
-            for i, (c, stale) in enumerate(_with_stale(cells))))
+            PageCell(self._typed(c), c["run"], stale, self._inherited(c, ai_cell_context.cells_above(cells, c["id"])))
+            for c, stale in _with_stale(cells)))
 
     def stale_ids(self, notebook_id: str) -> list[str]:
         """The ids of the Notebook's Stale Cells, in order: `notebook_page(...).stale_ids`, without typing the Cells."""
@@ -154,17 +154,17 @@ class Notebooks:
     def inherited_scopes(self, notebook_id: str) -> dict[str, dict[str, int]]:
         """Each AI Cell's inherited Semantic Layer scope: `PageCell.inherited`, without typing the Cells."""
         cells = self._known_notebook(notebook_id)
-        return {c["id"]: self._inherited(c, cells[:i]) for i, c in enumerate(cells) if c["kind"] == AI}
+        return {c["id"]: self._inherited(c, ai_cell_context.cells_above(cells, c["id"]))
+                for c in cells if c["kind"] == AI}
 
     def page_cell(self, notebook_id: str, cell_id: str) -> "PageCell":
         """One Cell as the page shows it: typed, with its latest Run, whether it is Stale and what it inherits. Those
         two are worked out from the Cell and the Cells above it only, and agree with `notebook_page`."""
         cells = self._known_notebook(notebook_id)
-        index = next((i for i, c in enumerate(cells) if c["id"] == cell_id), None)
-        if index is None:
+        row = next((c for c in cells if c["id"] == cell_id), None)
+        if row is None:
             raise UnknownCell(cell_id)
-        row = cells[index]
-        above = cells[:index]
+        above = ai_cell_context.cells_above(cells, cell_id)
         return PageCell(self._typed(row), row["run"], ai_cell_context.is_stale(row, above),
                         self._inherited(row, above))
 
@@ -433,7 +433,7 @@ class Notebooks:
 
 def _with_stale(cells: list[dict]) -> list[tuple[dict, bool]]:
     """Each stored Cell with whether it is Stale, worked out from it and the Cells above it."""
-    return [(c, ai_cell_context.is_stale(c, cells[:i])) for i, c in enumerate(cells)]
+    return [(c, ai_cell_context.is_stale(c, ai_cell_context.cells_above(cells, c["id"]))) for c in cells]
 
 
 def _counts(tables: list) -> dict:

@@ -560,6 +560,18 @@ def test_no_ticks_are_added_once_a_box_was_changed_by_hand(notebook_parts):
 
 
 @three_tables
+def test_a_new_ai_cell_is_ticked_from_the_live_result_tables_above_it(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    sql_cell_made_from(parts, nb, "diameter")
+
+    assert scope_of(parts, nb, nbs.add_cell(nb, AI)) == ("diameter",)
+    parts.tables.delete("rt_made")
+    assert scope_of(parts, nb, nbs.add_cell(nb, AI)) == ()
+
+
+@three_tables
 def test_a_cell_gains_no_ticks_from_a_page_read_or_a_move_only_from_an_edit(notebook_parts):
     parts = notebook_parts()
     nbs = parts.notebooks

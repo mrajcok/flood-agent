@@ -1,8 +1,10 @@
 """The Canned Prompt picker in an AI Cell: shown in place of the prompt box under "No model"."""
 
 import re
+from pathlib import Path
 
-from conftest import ScriptedLLM, add_below
+import pytest
+from conftest import SHIPPED_SEMANTIC_LAYER, ScriptedLLM, add_below
 from playwright.sync_api import expect
 from test_notebook_browser import open_new_notebook, run, write_prompt
 
@@ -15,6 +17,12 @@ CANNED = load_canned_prompts()
 FOLLOW = next(c for c in CANNED if c.after)
 PARENT = parent_of(FOLLOW, CANNED)
 PICKER = "Fake Mode picker"
+
+
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer: the Canned Prompts add its tables to their scope."""
+    return SHIPPED_SEMANTIC_LAYER
 
 
 def fake_agent(build_agent):

@@ -8,7 +8,8 @@ user's, or the stream dropped), or a failure.
 
 The Run's Semantic Layer scope (`RunScope`) grows when the LLM calls add_to_scope: the call's result is the new table's
 part of the Semantic Layer, and the table counts as added (recorded with the Run, ticked in the Draft, in the Trace and
-on the page) once the step holding that result is saved.
+on the page) once the step holding that result is saved. Each tool call is sent the scope as it is then: a query may read
+no Telemetry table outside it, and may read an added one from the next call on.
 
 It records the Run in the NotebookStore (its messages, Displays and Trace) and its Result Tables in the Table
 Catalog against the Cell and Run.
@@ -506,7 +507,8 @@ class AiCellRuns:
             else:
                 args = parsed
                 try:
-                    result = await connection.call_tool(c.name, args, self._user, active.max_rows)
+                    result = await connection.call_tool(
+                        c.name, args, self._user, active.max_rows, active.scope.tables)
                 except Exception as e:  # a broken tool call must not corrupt or abort the Run
                     trace.add("tool_error", name=c.name, detail=f"{type(_unwrap(e)).__name__}: {_unwrap(e)}")
                     return project(Failed("The tool failed to run. Try again.")), args, None, 1, None

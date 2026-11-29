@@ -22,6 +22,8 @@
 #   Tool-call args may contain `{result_table}` (latest run_query Result Table) and
 #   `{result_table:-2}` (the one before it), anywhere inside the args, including nested Chart Specs.
 #
+# The query gate applies in Fake Mode too: a prompt whose SQL reads Telemetry tables first calls add_to_scope for each.
+#
 # The SQL assumes the data came from the generator with its default seed and attack windows
 # (the same assumption as the eval golden set). Regenerate data with the default seed.
 # Time ranges have a start and no end: "Shift data to now" only moves records later, so they still match.
@@ -29,6 +31,9 @@
 - id: flow-count
   prompt: How many flows are there in total?
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_count_query
           args:
@@ -41,6 +46,9 @@
 - id: top-destinations
   prompt: Which 10 destination IPs received the most bytes?
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_query
           args:
@@ -57,6 +65,9 @@
 - id: lookup-watchlist
   prompt: Which flows involve the IPs in lookup_watchlist?
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: describe_table
           args: {name: lookup_watchlist}
@@ -85,6 +96,9 @@
   prompt: Which 50 destination ports received the most bytes?
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
+    - tool_calls:
         - name: run_query
           args:
             sql: SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport ORDER BY total_bytes DESC LIMIT 50
@@ -100,6 +114,9 @@
 - id: bytes-over-time
   prompt: Chart total bytes per hour over time
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_query
           args:
@@ -124,6 +141,9 @@
   prompt: Chart total bytes by destination port
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
+    - tool_calls:
         - name: run_query
           args:
             sql: SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport ORDER BY total_bytes DESC LIMIT 10
@@ -145,6 +165,9 @@
   prompt: Which DNS names were queried most?
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: dns_metadata}
+    - tool_calls:
         - name: run_query
           args:
             sql: >-
@@ -163,6 +186,9 @@
 - id: dns-records-per-hour
   prompt: Chart DNS records per hour by record type
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: dns_metadata}
     - tool_calls:
         - name: run_query
           args:
@@ -189,6 +215,11 @@
   prompt: Which DNS names drove the traffic to 198.51.100.77?
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
+        - name: add_to_scope
+          args: {table: dns_metadata}
+    - tool_calls:
         - name: run_query
           args:
             sql: >-
@@ -213,6 +244,9 @@
   prompt: Which Diameter requests failed most?
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: diameter}
+    - tool_calls:
         - name: run_query
           args:
             sql: >-
@@ -232,6 +266,9 @@
 - id: diameter-per-hour
   prompt: Chart Diameter transactions per hour by interface
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: diameter}
     - tool_calls:
         - name: run_query
           args:
@@ -257,6 +294,11 @@
 - id: diameter-top-subscribers
   prompt: Which Subscribers sent the most traffic?
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: diameter}
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_query
           args:
@@ -288,6 +330,9 @@
   prompt: Total bytes by port, then show the top 3 ports from that result
   steps:
     - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
+    - tool_calls:
         - name: run_query
           args:
             sql: SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport ORDER BY total_bytes DESC LIMIT 100
@@ -308,6 +353,9 @@
 - id: concurrent-tables
   prompt: Show me flows per destination port and bytes per destination IP together
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_query
           args:
@@ -348,6 +396,9 @@
 - id: invalid-sql-retry
   prompt: "Run a query with a typo, then retry"
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - text: "Let me count the flows."
       tool_calls:
         - name: run_query
@@ -409,6 +460,9 @@
 - id: chart-with-inline-data
   prompt: "Chart a spec that embeds its own data values"
   steps:
+    - tool_calls:
+        - name: add_to_scope
+          args: {table: flows}
     - tool_calls:
         - name: run_query
           args:

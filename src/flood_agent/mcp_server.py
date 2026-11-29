@@ -30,7 +30,7 @@ from mcp.server.fastmcp import Context, FastMCP
 
 from flood_agent import logs, queries
 from flood_agent.catalog import CatalogView
-from flood_agent.mcp_protocol import META_MAX_RESULT_ROWS, META_USER
+from flood_agent.mcp_protocol import META_MAX_RESULT_ROWS, META_SCOPE, META_USER
 from flood_agent.notebook_store import rename_data_source
 from flood_agent.tool_outcome import (
     DisplayMade,
@@ -111,6 +111,14 @@ def _max_result_rows(ctx: Context) -> int:
     value = _meta(ctx, META_MAX_RESULT_ROWS)
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ValueError("The request must carry a max_result_rows of at least 1 in its _meta.")
+    return value
+
+
+def _scope(ctx: Context) -> list[str]:
+    """The Run's Semantic Layer scope from request `_meta`. There is no default: a call without one fails."""
+    value = _meta(ctx, META_SCOPE)
+    if not isinstance(value, list) or not all(isinstance(table, str) for table in value):
+        raise ValueError("The request must carry its Semantic Layer scope, a list of table names, in its _meta.")
     return value
 
 
@@ -256,7 +264,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         a new Result Table (named by the tool). Returns only Query Metadata, never rows."""
         # The raw error and the executed CTAS travel in the outcome's internal part, for the Trace only.
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.run(sql, _max_result_rows(ctx), title)))
+        return encode(from_query_result(runner.run(sql, _max_result_rows(ctx), title, scope=_scope(ctx))))
 
     @mcp.tool()
     @_in_worker_thread
@@ -265,7 +273,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         No Result Table is created; the count itself is returned to you and you may state it. The user
         is shown it as a one-line Count Display labelled with `title` (a short name for what is counted)."""
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.count(sql)))
+        return encode(from_query_result(runner.count(sql, scope=_scope(ctx))))
 
     @mcp.tool()
     @_in_worker_thread

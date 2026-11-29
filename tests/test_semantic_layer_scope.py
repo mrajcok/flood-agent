@@ -7,9 +7,18 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import ScriptedLLM, add_ai_cell, all_telemetry_values, latest_run, tool_call
+from conftest import (
+    ScriptedLLM,
+    add_ai_cell,
+    add_sql_cell,
+    all_telemetry_values,
+    collect,
+    latest_run,
+    tables_in,
+    tool_call,
+)
 
-from flood_agent.events import ScopeAdded, TraceLive
+from flood_agent.events import CountEvent, ScopeAdded, TraceLive
 from flood_agent.llm import TextChunk
 from flood_agent.semantic_layer import SemanticLayer
 
@@ -291,3 +300,101 @@ async def test_a_run_stopped_before_the_step_is_saved_adds_nothing(make_agent):
     assert record["added_tables"] == [] and record["settings"]["scope"] == []
     assert agent.notebooks.cell(nb, cell).draft.settings.scope == ()
     assert not [e for e in events if isinstance(e, ScopeAdded)]
+
+
+# --- the query gate -----------------------------------------------------------------------------------
+
+PORTS = "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport"
+REFUSED = {"success": False, "error": "flows is not in scope; call add_to_scope first"}
+
+
+def tool_results(messages) -> list[str]:
+    return [m["content"] for m in messages if m["role"] == "tool"]
+
+
+async def test_a_query_on_a_table_out_of_scope_is_refused_until_the_llm_adds_it(make_agent):
+    llm = ScriptedLLM(
+        [tool_call("run_query", "c1", sql=PORTS, title="ports")],
+        [tool_call("add_to_scope", "c2", table="flows"), tool_call("run_query", "c3", sql=PORTS, title="ports")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q", scope=("diameter",))
+    await run(agent, nb, cell)
+
+    refused, _, made = tool_results(llm.calls[-1])
+    assert json.loads(refused) == REFUSED
+    assert json.loads(made)["success"] is True  # in the step that added the table
+    assert [t.name for t in tables_in(agent, nb)] == [json.loads(made)["result_table"]]
+    assert latest_run(agent, nb, cell)["status"] == "ok"
+
+
+async def test_a_count_query_on_a_table_out_of_scope_is_refused_until_the_llm_adds_it(make_agent):
+    count = "SELECT COUNT(*) FROM FLOWS"
+    llm = ScriptedLLM(
+        [tool_call("run_count_query", "c1", sql=count, title="n")],
+        [tool_call("add_to_scope", "c2", table="flows")],
+        [tool_call("run_count_query", "c3", sql=count, title="n")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    events = await run(agent, nb, add_ai_cell(agent, nb, prompt="q"))
+
+    refused, _, counted = tool_results(llm.calls[-1])
+    assert json.loads(refused) == REFUSED
+    assert json.loads(counted) == {"success": True, "count": 3}
+    assert [e.value for e in events if isinstance(e, CountEvent)] == [3]
+
+
+async def test_the_scope_a_cell_inherits_lets_it_query(make_agent):
+    llm = ScriptedLLM([TextChunk("Above.")], [tool_call("run_query", sql=PORTS, title="ports")], [TextChunk("Below.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="two"))
+    assert json.loads(tool_results(llm.calls[-1])[0])["success"] is True
+
+
+async def test_tables_in_the_results_database_are_never_refused_whatever_they_were_made_from(make_agent):
+    names: dict[str, str] = {}
+    llm = ScriptedLLM(
+        lambda messages: [
+            tool_call("run_query", "c1", sql=f"SELECT * FROM {names['result']}", title="again"),
+            tool_call("run_query", "c2", sql="SELECT * FROM kept_ports JOIN lookup_ports USING (dport)", title="joined"),
+            tool_call("run_count_query", "c3", sql=f"SELECT COUNT(*) FROM {names['result']}", title="n")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    for _ in range(2):  # SQL Cells are not limited: the user wrote their queries
+        await run(agent, nb, add_sql_cell(agent, nb, PORTS))
+    names["result"], saved = [t.name for t in tables_in(agent, nb)]
+    agent.tables.update(saved, new_name="kept_ports")
+    agent.tables.add_lookup("ports", "dport\n8443")
+
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="q"))
+    assert [json.loads(r)["success"] for r in tool_results(llm.calls[-1])] == [True, True, True]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM flows, json_each('[1]')",  # beside something the table sources do not recognise
+    "SELECT COUNT(*) FROM (SELECT 1 FROM sqlite_master) CROSS JOIN flows",
+    "SELECT COUNT(*) FROM (SELECT 1) WHERE EXISTS (SELECT 1 FROM main.flows)",
+    "SELECT COUNT(*) FROM (WITH t AS (SELECT * FROM flows) SELECT * FROM t)",
+])
+async def test_a_telemetry_table_is_refused_however_the_query_reaches_it(make_agent, sql):
+    llm = ScriptedLLM([tool_call("run_count_query", sql=sql, title="n")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    await collect(agent, "q")
+    assert json.loads(tool_results(llm.calls[-1])[0]) == REFUSED
+
+
+@pytest.mark.generated_data
+async def test_a_refusal_names_every_table_out_of_scope_and_nothing_else_from_the_query(make_agent):
+    sql = ("SELECT COUNT(*) FROM flows f JOIN dns_metadata d ON d.sip = f.sip "
+           "JOIN diameter m ON m.session_id = d.question WHERE f.sip = '203.0.113.9'")
+    llm = ScriptedLLM([tool_call("add_to_scope", "c1", table="diameter"),
+                       tool_call("run_count_query", "c2", sql=sql, title="n")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    await collect(agent, "q")
+    assert json.loads(tool_results(llm.calls[-1])[1])["error"] == (
+        "dns_metadata is not in scope; call add_to_scope first\nflows is not in scope; call add_to_scope first")

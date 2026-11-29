@@ -2,9 +2,10 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
-from conftest import add_ai_cell, canned_params, cell_ids, leakable_values
+from conftest import SHIPPED_SEMANTIC_LAYER, add_ai_cell, canned_params, cell_ids, failed_tool_calls, leakable_values
 
 from flood_agent.events import DisplayEvent, TextDelta, TraceReady, TurnError
 from flood_agent.fake_llm import FakeClient, load_canned_prompts, parent_of
@@ -12,6 +13,12 @@ from flood_agent.model_choices import NO_MODEL
 
 CANNED = load_canned_prompts()
 FAKE_CAP = 20_000
+
+
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer: the Canned Prompts add its tables to their scope."""
+    return SHIPPED_SEMANTIC_LAYER
 
 
 async def run(agent, nb, cell):
@@ -81,9 +88,7 @@ async def test_every_canned_prompt_run_in_a_notebook_meets_its_declared_expectat
     assert [e.kind for e in events if isinstance(e, DisplayEvent)] == list(canned.expect.displays)
     trace = next(e.trace for e in events if isinstance(e, TraceReady))
     assert trace["model"] == NO_MODEL
-    failed = [e for e in trace["entries"]
-              if e["kind"] == "tool_call" and not json.loads(e["query_metadata"]).get("success")]
-    assert len(failed) == canned.expect.failed_tool_calls
+    assert len(failed_tool_calls(trace)) == canned.expect.failed_tool_calls
     assert canned.expect.notice in text(events)
     assert any(isinstance(e, TurnError) for e in events) == canned.expect.turn_error
     values = leakable_values(telemetry_db, canned)

@@ -184,6 +184,13 @@ def empty_copy(source: Path, to: Path) -> Path:
     return to
 
 
+def failed_tool_calls(trace: dict) -> list[dict]:
+    """The Trace's tool calls that failed. A table add_to_scope added is answered with its schema, not JSON."""
+    return [e for e in trace["entries"]
+            if e["kind"] == "tool_call" and not e["query_metadata"].startswith("[Semantic Layer:")
+            and not json.loads(e["query_metadata"]).get("success")]
+
+
 def needs_generated_data(canned_id: str) -> bool:
     """Whether a Canned Prompt queries DNS or Diameter rows, which only the generated database has."""
     return canned_id.startswith(("dns-", "diameter-"))
@@ -290,6 +297,9 @@ def app_log(caplog):
     log.addHandler(caplog.handler)
     yield caplog
     log.removeHandler(caplog.handler)
+
+
+SHIPPED_SEMANTIC_LAYER = Path(__file__).parent.parent / "semantic_layer.yaml"
 
 
 @pytest.fixture

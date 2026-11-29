@@ -196,6 +196,7 @@ def test_an_ai_cell_creates_its_result_table_in_the_signed_in_users_results_data
     assert listed(alice)["result"] == [] and bob.get(f"/api/results/{table}/rows").status_code == 200
 
 
+@pytest.mark.tool_errors
 def test_an_ai_cell_cannot_reach_another_users_table_even_by_naming_that_user(alice, bob, llm):
     table = result_table(alice)
     seen = []

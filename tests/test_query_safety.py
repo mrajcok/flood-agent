@@ -55,6 +55,7 @@ def text_of(events):
         "   ;  ",
     ],
 )
+@pytest.mark.tool_errors
 async def test_unsafe_sql_rejected_and_telemetry_intact(make_agent, telemetry_db, sql):
     before = all_telemetry_values(telemetry_db)
     meta, _ = await run_one(make_agent, sql)
@@ -82,6 +83,7 @@ async def test_legitimate_selects_still_accepted(make_agent, sql):
     assert meta["success"] is True, meta
 
 
+@pytest.mark.tool_errors
 async def test_sanitised_errors_contain_no_data_literals(make_agent):
     sqls = [
         "SELECT bogus FROM flows WHERE sip = '172.30.41.7' AND bytes = 987654",
@@ -100,6 +102,7 @@ async def test_sanitised_errors_contain_no_data_literals(make_agent):
         assert not any(ch.isdigit() for ch in err), err
 
 
+@pytest.mark.tool_errors
 async def test_raw_error_kept_for_trace_but_never_sent_to_llm(make_agent):
     sql = "SELECT sip FROM flows WHERE sip = 172.30.41.7"
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("ok")])
@@ -114,6 +117,7 @@ async def test_raw_error_kept_for_trace_but_never_sent_to_llm(make_agent):
     assert e.raw_error not in llm.all_sent_text()
 
 
+@pytest.mark.tool_errors
 async def test_three_failed_attempts_end_turn_with_clear_message(make_agent):
     llm = ScriptedLLM(bad_call(1), bad_call(2), bad_call(3), [TextChunk("SHOULD NOT BE REACHED")])
     events = await collect(await make_agent(llm), "q")
@@ -124,6 +128,7 @@ async def test_three_failed_attempts_end_turn_with_clear_message(make_agent):
     assert len(llm.calls) == 3
 
 
+@pytest.mark.tool_errors
 async def test_two_failures_then_success_is_fine(make_agent):
     llm = ScriptedLLM(
         bad_call(1),
@@ -135,6 +140,7 @@ async def test_two_failures_then_success_is_fine(make_agent):
     assert text_of(events) == "done"
 
 
+@pytest.mark.tool_errors
 async def test_failure_budget_resets_each_turn(make_agent):
     llm = ScriptedLLM(bad_call(1), bad_call(2), [TextChunk("a")], bad_call(3), bad_call(4), [TextChunk("b")])
     agent = await make_agent(llm)
@@ -150,6 +156,7 @@ async def test_failure_limit_is_configurable(make_agent):
     assert "couldn't build" in text_of(events).lower()
 
 
+@pytest.mark.tool_errors
 async def test_query_timeout_aborts_with_guidance(make_agent):
     sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT COUNT(*) FROM c"
     meta, _ = await run_one(make_agent, sql, query_timeout_s=0.3)

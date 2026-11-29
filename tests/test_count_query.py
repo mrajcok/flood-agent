@@ -47,6 +47,7 @@ async def test_agent_turn_gives_llm_the_count_and_creates_no_result_table(make_a
     assert not any(type(e).__name__ == "DisplayEvent" for e in events)
 
 
+@pytest.mark.tool_errors
 async def test_failed_count_queries_count_toward_the_retry_limit(make_agent):
     from conftest import ScriptedLLM, collect, text_of, tool_call
 

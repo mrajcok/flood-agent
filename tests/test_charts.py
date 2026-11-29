@@ -87,6 +87,7 @@ async def test_pre_and_post_resolution_specs_are_both_retained(make_agent):
         lambda s: s.update(layer=[{"mark": "point", "data": {"values": [{"a": 1}]}}]),
     ],
 )
+@pytest.mark.tool_errors
 async def test_inline_or_foreign_data_is_rejected_with_guidance(make_agent, mutate):
     def spec_for(t):
         s = chart_spec(t)
@@ -125,6 +126,7 @@ async def show(make_agent, spec_for, sql=CHART_SQL):
          'Field "etime" has type "time"'),
     ],
 )
+@pytest.mark.tool_errors
 async def test_encoding_fields_must_be_result_table_columns_with_a_type(make_agent, encoding, expected):
     result, shown = await show(make_agent, lambda t: chart_spec(t, encoding=encoding))
     assert result["success"] is False and not shown
@@ -132,6 +134,7 @@ async def test_encoding_fields_must_be_result_table_columns_with_a_type(make_age
     assert "etime, total_bytes" in result["error"]  # the columns it can use
 
 
+@pytest.mark.tool_errors
 @pytest.mark.parametrize("mark", ["barr", {"type": "column"}, None])
 async def test_the_mark_must_be_a_vega_lite_mark(make_agent, mark):
     def spec_for(t):

@@ -3,6 +3,7 @@ before the tool outcome codec), and where the internal parts (raw error, execute
 import json
 from types import SimpleNamespace
 
+import pytest
 from conftest import ScriptedLLM, collect, tool_call
 from mcp.types import TextContent
 
@@ -52,6 +53,7 @@ async def test_run_query_truncated_is_sent_as_todays_exact_json(make_agent):
                     f'"row_count": 2, "truncated_to": 2, "note": {json.dumps(TRUNCATED_NOTE)}}}')
 
 
+@pytest.mark.tool_errors
 async def test_rejected_query_is_sent_as_todays_exact_json_and_registers_nothing(make_agent):
     sent, agent, trace, _ = await call(make_agent, "run_query", "DROP TABLE flows")
     assert sent == '{"success": false, "error": "Only a single read-only SELECT statement is allowed."}'
@@ -59,6 +61,7 @@ async def test_rejected_query_is_sent_as_todays_exact_json_and_registers_nothing
     assert entries(trace, "result_table") == []
 
 
+@pytest.mark.tool_errors
 async def test_database_error_goes_raw_to_the_trace_and_sanitised_to_the_llm(make_agent):
     sent, _, trace, llm = await call(make_agent, "run_query", "SELECT nope FROM flows")
     assert sent == '{"success": false, "error": "no such column: nope"}'
@@ -73,11 +76,13 @@ async def test_count_success_is_sent_as_todays_exact_json(make_agent):
     assert sent == '{"success": true, "count": 3}'
 
 
+@pytest.mark.tool_errors
 async def test_count_wrong_shape_is_sent_as_todays_exact_json(make_agent):
     sent, _, _, _ = await call(make_agent, "run_count_query", "SELECT dport FROM flows")
     assert sent == json.dumps({"success": False, "error": COUNT_GUIDANCE})
 
 
+@pytest.mark.tool_errors
 async def test_unreadable_query_content_reaches_the_llm_only_as_a_generic_failure(make_agent, monkeypatch):
     async def garbage(*args):
         return SimpleNamespace(content=[TextContent(type="text", text="oops 10.1.2.3")], isError=False)
@@ -90,6 +95,7 @@ async def test_unreadable_query_content_reaches_the_llm_only_as_a_generic_failur
     assert agent.tables.names() == []
 
 
+@pytest.mark.tool_errors
 async def test_unreadable_query_content_counts_toward_the_retry_limit(make_agent, monkeypatch):
     from flood_agent import ai_cell_run
 

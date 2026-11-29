@@ -84,12 +84,14 @@ async def test_wrong_answer_is_incorrect(telemetry_db, semantic_layer_path, tmp_
     assert not r.correct and r.reason
 
 
+@pytest.mark.tool_errors
 async def test_failed_queries_then_success_counts_retries(telemetry_db, semantic_layer_path, tmp_path):
     scripts = [query("SELECT nope FROM flows", "a"), query("SELEC 1", "b"), query(GOOD, "c"), DONE]
     r, _ = await run_one(scripts, telemetry_db, semantic_layer_path, tmp_path)
     assert r.correct and r.retries == 2
 
 
+@pytest.mark.tool_errors
 async def test_giving_up_is_incorrect(telemetry_db, semantic_layer_path, tmp_path):
     bad = lambda i: query("SELECT nope FROM flows", f"c{i}")  # noqa: E731
     r, _ = await run_one([bad(1), bad(2), bad(3)], telemetry_db, semantic_layer_path, tmp_path)
@@ -183,6 +185,7 @@ def test_main_requires_api_key(monkeypatch, capsys):
     assert "OPENROUTER_API_KEY" in capsys.readouterr().err
 
 
+@pytest.mark.tool_errors
 async def test_eval_limits_ignore_the_operators_environment(telemetry_db, semantic_layer_path, tmp_path, monkeypatch):
     # Models must be scored under the same limits on every machine: defaults.toml, not the shell or .env.
     monkeypatch.setenv("MAX_FAILED_ATTEMPTS", "1")  # would make the Agent give up after the first failure
@@ -221,6 +224,7 @@ async def test_a_wrong_run_count_query_answer_is_incorrect(telemetry_db, semanti
     assert not r.correct and r.count_queries == 1 and "row count" not in r.reason and r.reason
 
 
+@pytest.mark.tool_errors
 async def test_a_rejected_count_query_is_not_an_answer(telemetry_db, semantic_layer_path, tmp_path):
     r, _ = await run_one([count("SELECT dport FROM flows"), DONE], telemetry_db, semantic_layer_path, tmp_path, COUNT_Q)
     assert not r.correct and r.count_queries == 0 and r.reason == "no Result Table or count answer was produced"

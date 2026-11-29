@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from conftest import ScriptedLLM, all_telemetry_values, collect, last_tool_result, tool_call
 from test_chaining_expiry import HOUR, Clock, run_first
 
@@ -30,6 +31,7 @@ async def test_describe_table_reports_kind_columns_types_and_row_count_but_no_va
     assert not any(v in text for v in values)
 
 
+@pytest.mark.tool_errors
 async def test_describe_table_on_unknown_name_is_a_value_free_error(make_agent):
     agent, llm, _, _ = await run_first(make_agent)
     result = await describe_from_other_notebook(agent, llm, "no_such_table_20200101_000000")
@@ -38,6 +40,7 @@ async def test_describe_table_on_unknown_name_is_a_value_free_error(make_agent):
     assert "no_such_table_2020" not in result["error"]
 
 
+@pytest.mark.tool_errors
 async def test_describe_table_on_expired_table_is_the_same_error(make_agent):
     clock = Clock()
     agent, llm, _, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)
@@ -47,6 +50,7 @@ async def test_describe_table_on_expired_table_is_the_same_error(make_agent):
     assert name not in result["error"]
 
 
+@pytest.mark.tool_errors
 async def test_expired_table_is_denied_to_other_notebooks_without_leaking(make_agent):
     clock = Clock()
     agent, llm, _, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)
@@ -81,6 +85,7 @@ async def test_describe_table_reports_saved_result_and_lookup_kinds(make_agent):
     assert (await describe_from_other_notebook(agent, llm, "BUSY_ports"))["kind"] == "saved"
 
 
+@pytest.mark.tool_errors
 async def test_show_table_and_show_chart_on_a_lookup_table_say_it_cannot_be_shown(make_agent):
     agent, llm, _, _ = await run_first(make_agent)
     agent.tables.add_lookup("hosts", "ip\n10.0.0.1")
@@ -95,6 +100,7 @@ async def test_show_table_and_show_chart_on_a_lookup_table_say_it_cannot_be_show
     assert all("Lookup Table" in r["error"] and "cannot be shown" in r["error"] for r in tool_results)
 
 
+@pytest.mark.tool_errors
 async def test_a_table_whose_retention_ends_mid_turn_is_refused_by_the_next_query_and_show(make_agent):
     clock = Clock()
     agent, llm, _, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)

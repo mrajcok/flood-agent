@@ -4,6 +4,7 @@ with its AI Cell's Run, shown in reply order, with no Retention (ADR 0006)."""
 import sqlite3
 from contextlib import closing
 
+import pytest
 from conftest import Clock, ScriptedLLM, cell_ids, collect, displays_of, last_tool_result, tool_call
 from conftest import ask as run_in_notebook
 
@@ -34,6 +35,7 @@ async def test_a_count_query_emits_a_count_display_in_reply_order(make_agent):
     assert last_tool_result(llm.calls[1]) == {"success": True, "count": 3}
 
 
+@pytest.mark.tool_errors
 async def test_failed_and_rejected_counts_make_no_count_display(make_agent):
     steps = [[tool_call("run_count_query", call_id="a", sql="SELECT sip FROM flows", title="Bad")],
              [tool_call("run_count_query", call_id="b", sql="SELECT COUNT(*) FROM nope", title="Missing")],

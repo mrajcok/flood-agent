@@ -211,6 +211,11 @@ def all_telemetry_values(path: Path) -> set[str]:
     return vals
 
 
+# Result Table names and Fake Mode tool call ids are random, so they can contain a telemetry value by chance: blank them
+# out of the text checked against leakable_values.
+RANDOM_NAMES = r"rt_\w+|fake-[0-9a-f]{32}"
+
+
 def leakable_values(path: Path, canned) -> set[str]:
     """Telemetry values that must never reach the LLM. Values the Canned Prompt's own script names
     (e.g. the victim IP), and the examples in the shipped Semantic Layer, which add_to_scope sends, are not
@@ -227,10 +232,17 @@ def leakable_values(path: Path, canned) -> set[str]:
 
 class ScriptedLLM:
     """Fake OpenRouter client. Each script step is a list of chunks, or a
-    callable(messages) -> list of chunks. Records every message list it receives."""
+    callable(messages) -> list of chunks. Records every message list it receives.
+
+    A tool result that reports a failure (`"success": false`) fails the test, since the script carries on regardless and
+    the test may pass without checking what it meant to; a test that expects failures is marked `tool_errors`."""
+
+    made: list["ScriptedLLM"] = []  # this test's, checked by tool_errors_declared
 
     def __init__(self, *steps):
         self.steps = list(steps)
+        self.failed_tool_results: list[str] = []
+        ScriptedLLM.made.append(self)
         self.calls: list[list[dict]] = []
         self.tools_seen_names: list[str] = []
         self.cached_tokens = 0
@@ -238,6 +250,7 @@ class ScriptedLLM:
 
     async def stream_chat(self, messages, tools, reasoning: dict | None = None, session_id: str | None = None):
         self.calls.append(copy.deepcopy(messages))
+        self._note_failed_tool_results(messages)
         self.tools_seen_names = [t["function"]["name"] for t in tools]
         step = self.steps.pop(0)
         chunks = step(messages) if callable(step) else step
@@ -248,6 +261,29 @@ class ScriptedLLM:
 
     def all_sent_text(self) -> str:
         return json.dumps(self.calls)
+
+    def _note_failed_tool_results(self, messages):
+        """The failures among the tool results since the last assistant message, the ones this call answers."""
+        for message in reversed(messages):
+            if message.get("role") != "tool":
+                break
+            try:
+                result = json.loads(message["content"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(result, dict) and result.get("success") is False:
+                self.failed_tool_results.append(str(result.get("error")))
+
+
+@pytest.fixture(autouse=True)
+def tool_errors_declared(request):
+    """Fails a test not marked `tool_errors` whose ScriptedLLM got a failed tool result."""
+    ScriptedLLM.made.clear()
+    yield
+    failures = [error for llm in ScriptedLLM.made for error in llm.failed_tool_results]
+    ScriptedLLM.made.clear()
+    if not request.node.get_closest_marker("tool_errors"):
+        assert not failures, f"a tool failed in a test not marked tool_errors: {failures}"
 
 
 class GatedLLM(ScriptedLLM):

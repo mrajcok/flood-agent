@@ -103,6 +103,7 @@ async def test_querying_a_table_from_a_cell_does_not_extend_its_life(make_agent)
     assert "expired" in str(exc.value).lower()
 
 
+@pytest.mark.tool_errors
 async def test_expired_table_is_gone_from_prompt_and_unqueryable(make_agent):
     clock = Clock()
     agent, llm, nb, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)

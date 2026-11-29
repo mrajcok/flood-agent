@@ -2,11 +2,14 @@
 what a Cell inherits from the Cells above."""
 
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from conftest import ScriptedLLM, draft_of, tool_call
 from test_notebook_page import SONNET, new_notebook
+from test_notebooks import Slow
 
 from flood_agent.llm import TextChunk
 
@@ -182,3 +185,131 @@ def test_a_running_cells_boxes_are_locked_as_ticked(app):
 
     assert boxes(running) == {"IPFIX": (True, True, ""), "DNS metadata": (False, True, ""),
                               "Diameter": (False, True, "")}
+
+
+# --- the scope request: boxes that tick themselves ----------------------------------------------------------------
+
+
+def typed(client, nb, cell, prompt) -> str:
+    """The scope request the page sends while the prompt is edited; returns the checkbox fragment."""
+    asked = client.post(f"/n/{nb}/cells/{cell}/scope", data={"prompt": prompt})
+    assert asked.status_code == 200, asked.text
+    return asked.text
+
+
+def run_sql(client, nb, sql) -> str:
+    """Add a SQL Cell at the end and Run it with this query; returns its id."""
+    html = client.post(f"/n/{nb}/cells", data={"kind": "sql"}).text
+    cell = re.search(r'data-cell-id="(\w+)"', html).group(1)
+    assert client.post(f"/n/{nb}/cells/{cell}/run", data={"sql": sql, "max_rows": "10"}).status_code == 200
+    client.get(f"/n/{nb}/cells/{cell}/stream")
+    assert 'data-state="ok"' in client.get(f"/n/{nb}/cells/{cell}").text
+    return cell
+
+
+def test_the_scope_request_ticks_the_tables_the_prompt_calls_for_and_saves_the_draft(app):
+    client, agent = app
+    nb, cell = new_notebook(client)
+    client.post(f"/n/{nb}/cells/{cell}/draft", data=form(max_rows="10"))
+    fragment = typed(client, nb, cell, "NetFlow bytes per subscriber, ignoring overflow of gxe")
+
+    assert boxes(fragment) == {"IPFIX": (True, False, ""), "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
+    draft = draft_of(agent, nb, cell)
+    assert draft["scope"] == ["flows", "diameter"] and draft["scope_manual"] is False
+    assert draft["prompt"].startswith("NetFlow bytes") and draft["max_rows"] == 10  # the other settings are kept
+    assert boxes(typed(client, nb, cell, "dns answers")) == {  # it only adds
+        "IPFIX": (True, False, ""), "DNS metadata": (True, False, ""), "Diameter": (True, False, "")}
+
+
+def test_the_scope_request_adds_no_ticks_once_a_box_was_changed_by_hand(app):
+    client, agent = app
+    nb, cell = new_notebook(client)
+    client.post(f"/n/{nb}/cells/{cell}/draft", data=form("diameter", scope_manual="on"))
+    fragment = typed(client, nb, cell, "flows and dns")
+
+    assert boxes(fragment) == {"IPFIX": UNTICKED, "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
+    draft = draft_of(agent, nb, cell)
+    assert draft["scope"] == ["diameter"] and draft["scope_manual"] is True and draft["prompt"] == "flows and dns"
+
+
+def test_inherited_boxes_stay_locked_and_are_not_ticked_as_the_cells_own(app):
+    client, agent = app
+    nb, first = new_notebook(client)
+    run(client, nb, first, "flows")
+    second, _ = add_cell(client, nb)
+
+    for prompt in ("nothing to match", "flows by imsi"):
+        assert boxes(typed(client, nb, second, prompt))["IPFIX"] == (True, True, "added by [1]")
+    assert draft_of(agent, nb, second)["scope"] == ["diameter"]
+
+
+@pytest.mark.generated_data
+def test_the_sources_of_the_result_tables_above_are_ticked_when_a_cell_is_created_and_edited(app):
+    client, agent = app
+    nb, first = new_notebook(client)
+    sql = run_sql(client, nb, "SELECT command_code FROM diameter")
+    below, fresh = add_cell(client, nb)
+
+    ticked = {"IPFIX": UNTICKED, "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
+    assert boxes(fresh) == ticked and draft_of(agent, nb, below)["scope"] == ["diameter"]
+    assert boxes(typed(client, nb, below, "chart that per minute")) == ticked
+    assert boxes(typed(client, nb, first, "chart that per minute"))["Diameter"] == UNTICKED  # not above it
+    assert draft_of(agent, nb, first)["scope"] == []
+
+    client.post(f"/n/{nb}/cells/{sql}/delete", data={"tables": "delete_rt"})
+    _, after = add_cell(client, nb)
+    assert boxes(after)["Diameter"] == UNTICKED  # a deleted table calls for nothing
+
+
+@pytest.mark.generated_data
+def test_a_new_ai_cell_does_not_tick_what_it_inherits_as_its_own(app):
+    client, agent = app
+    nb, first = new_notebook(client)
+    run(client, nb, first, "diameter")
+    run_sql(client, nb, "SELECT command_code FROM diameter")
+    below, _ = add_cell(client, nb)
+
+    assert draft_of(agent, nb, below)["scope"] == []
+
+
+@pytest.mark.generated_data
+def test_a_cell_gains_no_ticks_from_a_page_load_or_a_move_only_from_an_edit(app):
+    client, agent = app
+    nb, _first = new_notebook(client)
+    below, _ = add_cell(client, nb)
+    sql = run_sql(client, nb, "SELECT command_code FROM diameter")
+    client.post(f"/n/{nb}/cells/{sql}/move", data={"direction": "up"})
+    client.get(f"/n/{nb}")
+    client.get(f"/n/{nb}/cells/{below}")
+
+    assert draft_of(agent, nb, below)["scope"] == []
+    assert boxes(typed(client, nb, below, ""))["Diameter"] == (True, False, "")
+
+
+@pytest.mark.generated_data
+def test_the_scope_request_is_refused_for_a_cell_that_is_not_an_ai_cell(app):
+    client, _ = app
+    nb, _first = new_notebook(client)
+    sql = run_sql(client, nb, "SELECT command_code FROM diameter")
+
+    assert client.post(f"/n/{nb}/cells/{sql}/scope", data={"prompt": "flows"}).status_code == 422
+
+
+def test_a_scope_request_for_a_running_cell_is_refused_and_saves_nothing(build_agent, web_client):
+    agent = build_agent(Slow())
+    client = web_client(agent)
+    nb, cell = new_notebook(client)
+    client.post(f"/n/{nb}/cells/{cell}/run", data=form())
+    reader = threading.Thread(target=lambda: client.get(f"/n/{nb}/cells/{cell}/stream"))
+    reader.start()
+    for _ in range(100):
+        if agent.notebooks.running_cell(nb) == cell:
+            break
+        time.sleep(0.05)
+    refused = client.post(f"/n/{nb}/cells/{cell}/scope", data={"prompt": "flows"})
+    client.post(f"/n/{nb}/cells/{cell}/stop")
+    reader.join(5)
+
+    assert refused.status_code == 409
+    draft = draft_of(agent, nb, cell)
+    assert draft["prompt"] == "hello" and draft["scope"] == []

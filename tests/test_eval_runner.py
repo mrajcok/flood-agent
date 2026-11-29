@@ -1,6 +1,7 @@
 """The eval runner, driven through the real Agent turn entrypoint with the scripted fake LLM."""
 
 import json
+from pathlib import Path
 
 import pytest
 from conftest import ScriptedLLM, all_telemetry_values, mcp_children, tool_call
@@ -16,6 +17,7 @@ Q = Question(
 )
 GOOD = Q.sql
 DONE = [TextChunk("done")]
+REAL_LAYER = Path(__file__).parent.parent / "semantic_layer.yaml"  # the shipped one, which has keywords
 
 
 def query(sql, call_id="c1"):
@@ -46,6 +48,14 @@ async def test_right_answer_is_correct(telemetry_db, semantic_layer_path, tmp_pa
 async def test_eval_run_leaves_no_mcp_server_processes_behind(telemetry_db, semantic_layer_path, tmp_path):
     await run_one([query(GOOD), DONE], telemetry_db, semantic_layer_path, tmp_path)
     assert mcp_children() == []
+
+
+async def test_a_case_runs_with_the_scope_the_matcher_picks_from_its_question(telemetry_db, tmp_path):
+    q = Question(id="dns-join", question="Which destination port had the most flow bytes? Ignore DNS.", sql=GOOD)
+    r, llm = await run_one([query(GOOD), DONE], telemetry_db, REAL_LAYER, tmp_path, question=q)
+    addition, prompt = llm.calls[0][-2:]
+    assert r.correct and prompt["content"] == q.question
+    assert addition["content"].startswith("[Semantic Layer: flows, dns_metadata]\n")
 
 
 async def test_different_column_order_and_names_still_correct(telemetry_db, semantic_layer_path, tmp_path):

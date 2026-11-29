@@ -29,7 +29,7 @@ from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
 from flood_agent.queries import QueryRunner
 from flood_agent.show_commands import ShowFailed, run_show
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
-from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped
+from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped, query_metadata
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -88,25 +88,20 @@ class _Count:
 
 @dataclass
 class _TableMade:
-    name: str
-    columns: list[dict]
-    row_count: int
-    truncated_to: int | None
+    made: ResultTableMade
     status: RunStatus = "ok"
     error = None
 
     def saved(self) -> dict:  # the columns are the table's, not the Run's
-        return {"table": self.name, "row_count": self.row_count, "truncated_to": self.truncated_to}
+        return {"table": self.made.result_table, "row_count": self.made.row_count,
+                "truncated_to": self.made.truncated_to}
 
     def detail(self) -> str:
-        meta: dict = {"result_table": self.name, "columns": self.columns, "row_count": self.row_count}
-        if self.truncated_to:
-            meta["truncated_to"] = self.truncated_to
-        return f"Query Metadata: {json.dumps(meta)}"
+        return f"Query Metadata: {json.dumps(query_metadata(self.made))}"
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
-        names = [c["name"] for c in self.columns]
-        return [("table", self.name, {"columns": names})], [DisplayEvent("table", self.name, names)]
+        name, names = self.made.result_table, [c["name"] for c in self.made.columns]
+        return [("table", name, {"columns": names})], [DisplayEvent("table", name, names)]
 
 
 def _refused(text: str) -> "_Failed":
@@ -258,7 +253,7 @@ class SqlCellRuns:
             except TableExpired:
                 return failure(Failed(f"The table {prior.name} expired during the run. Run the cell again."))
             t = done.table
-            return _TableMade(t.name, t.columns, done.row_count, t.truncated_to)
+            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to))
         result = self.runner.run(sql, max_rows, title, stop)
         if not isinstance(result, ResultTableMade):
             return failure(result)
@@ -269,4 +264,4 @@ class SqlCellRuns:
         except BaseException:
             self.runner.drop(name)
             raise
-        return _TableMade(name, result.columns, result.row_count, result.truncated_to)
+        return _TableMade(result)

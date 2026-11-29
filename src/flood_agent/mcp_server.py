@@ -7,7 +7,7 @@ browser only through the Agent's internal data path.
 `create_server(settings)` builds the server from static `ServerSettings`. In production it runs
 as a stdio subprocess (`python -m flood_agent.mcp_server`) and reads those settings from the
 launch environment the Agent passes it: TELEMETRY_DB, USERS_DIR, USER_NAMES, QUERY_TIMEOUT_S,
-and CHART_ROW_CAP. There are no fallbacks. Most tests run it in-process
+CHART_ROW_CAP and TELEMETRY_TABLES. There are no fallbacks. Most tests run it in-process
 (`tests/conftest.py`).
 
 Per-call context arrives with every tool call in the MCP request `_meta`, set by the Agent and
@@ -32,6 +32,7 @@ from flood_agent import logs, queries
 from flood_agent.catalog import CatalogView
 from flood_agent.mcp_protocol import META_ADDING, META_MAX_RESULT_ROWS, META_SCOPE, META_USER
 from flood_agent.notebook_store import rename_data_source
+from flood_agent.semantic_layer_scope import telemetry_table
 from flood_agent.tool_outcome import (
     DisplayMade,
     Failed,
@@ -53,6 +54,7 @@ class ServerSettings:
     users: tuple[str, ...]
     query_timeout_s: float
     chart_row_cap: int
+    telemetry_tables: tuple[str, ...] = ()  # the Telemetry tables the Semantic Layer describes, which add_to_scope adds
     # Each Telemetry Database table mapped to its Restricted Columns, static, from the Semantic Layer
     restricted_columns_by_table: dict[str, tuple[str, ...]] = field(default_factory=dict)
     fixed_now_ms: int | None = None  # pins SQL now() (evals); None is the wall clock
@@ -64,6 +66,7 @@ class ServerSettings:
             "USER_NAMES": json.dumps(list(self.users)),
             "QUERY_TIMEOUT_S": str(self.query_timeout_s),
             "CHART_ROW_CAP": str(self.chart_row_cap),
+            "TELEMETRY_TABLES": json.dumps(list(self.telemetry_tables)),
             "RESTRICTED_COLUMNS_BY_TABLE": json.dumps(self.restricted_columns_by_table),
         }
         if self.fixed_now_ms is not None:
@@ -78,6 +81,7 @@ class ServerSettings:
             users=tuple(json.loads(env["USER_NAMES"])),
             query_timeout_s=float(env["QUERY_TIMEOUT_S"]),
             chart_row_cap=int(env["CHART_ROW_CAP"]),
+            telemetry_tables=tuple(json.loads(env["TELEMETRY_TABLES"])),
             restricted_columns_by_table={
                 name: tuple(columns)
                 for name, columns in json.loads(env.get("RESTRICTED_COLUMNS_BY_TABLE", "{}")).items()},
@@ -305,10 +309,11 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         and enums), with any metrics that now apply. Query the table in a later step, after reading it: a query sent
         alongside this call is refused."""
         for_caller(ctx)
-        if table not in settings.restricted_columns_by_table:
+        known = telemetry_table(table, settings.telemetry_tables)
+        if known is None:
             return encode(Failed(
                 "No such Telemetry table. The Semantic Layer names every one under telemetry_tables."))
-        return encode(ScopeRequested(table))
+        return encode(ScopeRequested(known))
 
     @mcp.tool()
     @_in_worker_thread

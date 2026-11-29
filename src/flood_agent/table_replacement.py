@@ -15,6 +15,7 @@ from typing import Iterator
 from flood_agent.catalog import Catalog, CellRun, Table, canonical
 from flood_agent.queries import QueryRunner
 from flood_agent.table_sources import union
+from flood_agent.tool_outcome import Failed, ResultTableMade, Stopped
 
 
 class RefreshInProgress(Exception):
@@ -23,12 +24,11 @@ class RefreshInProgress(Exception):
 
 class ReplacementFailed(Exception):
     """The query did not give rows (it was rejected, failed, timed out or was stopped); the table is as it was.
-    `error` is the sanitised message, `raw_error` the full one (for the log and the user), `stopped` whether
-    the stop flag ended it."""
+    `outcome` is the query runner's `Failed` or `Stopped`."""
 
-    def __init__(self, error: str, raw_error: str, stopped: bool = False):
-        super().__init__(error)
-        self.error, self.raw_error, self.stopped = error, raw_error, stopped
+    def __init__(self, outcome: Failed | Stopped):
+        super().__init__(outcome.error)
+        self.outcome = outcome
 
 
 @dataclass(frozen=True)
@@ -68,12 +68,11 @@ class TableReplacement:
         before = self.tables[name]
         with self._one_at_a_time(before.name):
             result = self.runner.run(sql, max_rows, rerun.title if rerun else before.title, stop)
-            if not result["success"]:
-                raise ReplacementFailed(result["error"], result.get("raw_error") or result["error"],
-                                        bool(result.get("stopped")))
-            temp, undo = result["result_table"], None
-            after = dataclasses.replace(before, columns=result["columns"], truncated_to=result.get("truncated_to"),
-                                        sources=result["sources"])
+            if not isinstance(result, ResultTableMade):
+                raise ReplacementFailed(result)
+            temp, undo = result.result_table, None
+            after = dataclasses.replace(before, columns=result.columns, truncated_to=result.truncated_to,
+                                        sources=result.sources)
             if rerun:
                 after = dataclasses.replace(after, cell_id=rerun.owner.cell_id, run_id=rerun.owner.run_id,
                                             title=rerun.title, sql=sql, max_rows=max_rows)
@@ -94,7 +93,7 @@ class TableReplacement:
                     self.tables[before.name]  # a sweep dropped the table meanwhile: TableExpired, the plain answer
                     raise
                 self.tables.record_sources(before.name, after.sources)
-            return Replaced(self.tables[before.name], result["row_count"])
+            return Replaced(self.tables[before.name], result.row_count)
 
     @contextmanager
     def _one_at_a_time(self, name: str) -> Iterator[None]:

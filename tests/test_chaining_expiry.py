@@ -9,11 +9,13 @@ from conftest import (
     collect,
     databases_for_test,
     last_tool_result,
+    table_made,
     tool_call,
 )
 
 from flood_agent.events import DisplayEvent
 from flood_agent.llm import TextChunk
+from flood_agent.tool_outcome import Failed
 
 BY_PORT = "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport"
 HOUR = 3_600_000
@@ -174,13 +176,11 @@ def test_single_composed_authorizer_enforces_action_list_and_table_scope(query_r
     def run(sql):
         return runner.run(sql, max_rows=1_000_000)
 
-    first = run("SELECT dport FROM flows")
-    assert first["success"] is True  # CTAS into results still works
-    own = first["result_table"]
-    other = run("SELECT dport FROM flows")["result_table"]
+    own = table_made(run("SELECT dport FROM flows")).result_table  # CTAS into results still works
+    other = table_made(run("SELECT dport FROM flows")).result_table
     readable.add(own)
-    assert run(f"SELECT * FROM {own}")["success"]
-    assert not run(f"SELECT * FROM {other}")["success"]
+    table_made(run(f"SELECT * FROM {own}"))
+    assert isinstance(run(f"SELECT * FROM {other}"), Failed)
     for sql in [
         "SELECT 1) ; DROP TABLE flows; --",
         "SELECT 1) ; ATTACH DATABASE ':memory:' AS e; --",
@@ -188,7 +188,7 @@ def test_single_composed_authorizer_enforces_action_list_and_table_scope(query_r
         f"SELECT 1) ; DROP TABLE results.{own}; --",
         "SELECT 1) ; CREATE TABLE main.evil(a); --",
     ]:
-        assert run(sql)["success"] is False
+        assert isinstance(run(sql), Failed)
     con = sqlite3.connect(databases_for_test(tmp_path).results_db)
     assert {r[0] for r in con.execute("SELECT name FROM sqlite_master")} >= {own, other}
 

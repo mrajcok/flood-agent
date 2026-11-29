@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from conftest import databases_for_test
+from conftest import databases_for_test, table_made
 
 from flood_agent import table_sources
 
@@ -53,9 +53,7 @@ def sources(query_runner, results_db):
     runner = query_runner(set(RECORDS), recorded=RECORDS.get)
 
     def run(sql: str):
-        result = runner.run(sql, 10)
-        assert result["success"], result.get("raw_error")
-        return result["sources"]
+        return table_made(runner.run(sql, 10)).sources
 
     return run
 
@@ -111,12 +109,12 @@ def test_a_failure_while_establishing_the_record_makes_it_unknown_and_keeps_the_
         raise sqlite3.OperationalError("database is locked")
 
     result = query_runner({"rt_cells"}, recorded=fail).run("SELECT id FROM rt_cells", 10)
-    assert result["success"] and result["sources"] is None
+    assert table_made(result).sources is None
 
 
 def test_a_results_table_named_like_a_telemetry_table_is_not_taken_for_it(query_runner, results_db):
     with closing(sqlite3.connect(results_db)) as con, con:
         con.execute("CREATE TABLE cells (id INTEGER)")  # in no record, and named like a Telemetry table
     runner = query_runner({"cells"}, recorded=RECORDS.get)
-    assert runner.run("SELECT id FROM results.cells", 10)["sources"] is None
-    assert runner.run("SELECT site FROM cells", 10)["sources"] == {"cells"}  # SQLite takes the Telemetry one
+    assert table_made(runner.run("SELECT id FROM results.cells", 10)).sources is None
+    assert table_made(runner.run("SELECT site FROM cells", 10)).sources == {"cells"}  # SQLite takes the Telemetry one

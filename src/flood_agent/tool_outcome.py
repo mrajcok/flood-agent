@@ -1,4 +1,5 @@
-"""The tool outcome codec: what an MCP tool call produced, as one typed value.
+"""The tool outcome codec: what an MCP tool call produced, as one typed value. The query runner reports what a query
+did as these values too.
 
 The MCP server `encode`s an outcome to the text it returns; the Agent `decode`s that text once and
 branches on the outcome's kind. `project` builds what the LLM is sent (the Query Metadata JSON), field by
@@ -78,7 +79,7 @@ class Failed:
 
 @dataclass(frozen=True)
 class Stopped:
-    """The user's Stop ended the call (`from_query_result` makes it from a stopped query)."""
+    """The user's Stop ended the call."""
     error: str = "Stopped by the user."
     raw_error: str | None = None
     executed_sql: str | None = None
@@ -151,21 +152,6 @@ def _sources(wire: list) -> Sources:
     if sources is None:
         raise TypeError("sources")
     return sources
-
-
-def from_query_result(result: dict) -> Outcome:
-    """The outcome of a `QueryRunner.run` / `count` result dict. Only the fields a kind names are
-    copied, so a stray key in the dict goes nowhere."""
-    if result.get("success"):
-        if "count" in result:
-            return Counted(result["count"])
-        return ResultTableMade(
-            result["result_table"], result["columns"], result["row_count"],
-            result.get("truncated_to"), result.get("note"), result.get("executed_sql"),
-            result["sources"],
-        )
-    kind = Stopped if result.get("stopped") else Failed
-    return kind(result["error"], result.get("raw_error"), result.get("executed_sql"))
 
 
 def project(outcome: Outcome) -> str:

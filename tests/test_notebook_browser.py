@@ -24,10 +24,18 @@ def run(cell):
     cell.get_by_role("button", name="Run").click()
 
 
-def run_in_new_notebook(page, prompt):
-    """Open a new notebook, write `prompt` in its first AI Cell and run it; returns the cell."""
+def tick(cell, *boxes):
+    """Tick the Cell's Semantic Layer boxes with these labels."""
+    for box in boxes:
+        cell.get_by_label(box, exact=True).check()
+
+
+def run_in_new_notebook(page, prompt, scope: tuple[str, ...] = ()):
+    """Open a new notebook, write `prompt` in its first AI Cell, tick the boxes labelled `scope` and run it; returns the
+    cell."""
     cell = open_new_notebook(page)
     write_prompt(cell, prompt)
+    tick(cell, *scope)
     run(cell)
     return cell
 
@@ -57,6 +65,7 @@ def test_running_a_cell_streams_the_answer_with_live_steps_then_the_footer(live_
     page = live_page(agent=build_agent(llm))
     cell = open_new_notebook(page)
     write_prompt(cell, "which port is busiest?")
+    tick(cell, "flows")
     run(cell)
 
     # Mid-run: [*], a Stop button, the live steps in a drawer under the answer, no footer yet.
@@ -72,7 +81,7 @@ def test_running_a_cell_streams_the_answer_with_live_steps_then_the_footer(live_
     expect(cell.locator(".output")).to_contain_text("Port 8443 is the busiest.")
     expect(cell.locator(".drawer")).to_have_count(0)  # the drawer goes with the live view
     foot = cell.locator(".cell-foot")
-    expect(foot).to_contain_text(re.compile(r"Trace · ran \d\d:\d\d.* with GLM 5\.3 · max · ≤ 1,000 rows · 2 LLM calls · \$0\.002"))
+    expect(foot).to_contain_text(re.compile(r"Trace · ran \d\d:\d\d.* with GLM 5\.3 · max · ≤ 1,000 rows · Semantic layer: flows · 2 LLM calls · \$0\.002"))
     expect(foot.locator(".ctx")).to_contain_text("100 tokens of 1.05M")
     expect(foot.locator(".badge")).to_have_count(0)
     expect(cell.get_by_role("button", name="Run")).to_be_enabled()
@@ -91,6 +100,7 @@ def test_a_run_that_shows_a_table_keeps_it_in_the_cell_after_a_reload(live_page,
     page = live_page(agent=build_agent(llm))
     cell = open_new_notebook(page)
     write_prompt(cell, "show ports")
+    tick(cell, "flows")
     run(cell)
     expect(cell.locator(".output .display")).to_have_count(1)
     expect(cell.locator(".output .display")).to_contain_text("8443")

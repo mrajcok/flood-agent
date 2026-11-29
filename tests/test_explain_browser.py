@@ -10,7 +10,7 @@ from flood_agent.llm import TextChunk
 def trace_with(live_page, build_agent, sql):
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("Done.")])
     page = live_page(agent=build_agent(llm))
-    run_in_new_notebook(page, "go")
+    run_in_new_notebook(page, "go", scope=("flows",))
     expect(page.locator(".reply", has_text="Done.")).to_be_visible()
     page.locator("details.trace > summary").click()
     return page, llm

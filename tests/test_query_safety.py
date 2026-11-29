@@ -21,7 +21,7 @@ from flood_agent.llm import TextChunk, ToolCallChunk
 
 async def run_one(make_agent, sql, max_result_rows=1000, **limits):
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("ok")])
-    events = await collect(await make_agent(llm, **limits), "q", max_result_rows=max_result_rows)
+    events = await collect(await make_agent(llm, **limits), "q", max_result_rows=max_result_rows, scope=("flows",))
     return last_tool_result(llm.calls[1]), events
 
 
@@ -223,7 +223,7 @@ SERIES_OF_5 = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WH
 async def _run_with_turn_cap(make_agent, sql, turn_cap, **limits):
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("ok")])
     agent = await make_agent(llm, **limits)
-    await collect(agent, "q", max_result_rows=turn_cap)
+    await collect(agent, "q", max_result_rows=turn_cap, scope=("flows",))
     return last_tool_result(llm.calls[1])
 
 
@@ -248,7 +248,7 @@ async def test_computed_columns_report_the_type_of_their_values_not_any(make_age
         lambda msgs: [ToolCallChunk("c2", "describe_table", json.dumps({"name": last_tool_result(msgs)["result_table"]}))],
         [TextChunk("ok")],
     )
-    await collect(await make_agent(llm), "q")
+    await collect(await make_agent(llm), "q", scope=("flows",))
     ran, described = last_tool_result(llm.calls[1]), last_tool_result(llm.calls[2])
     assert {c["name"]: c["type"] for c in ran["columns"]} == EXPECTED_TYPES
     assert {c["name"]: c["type"] for c in described["columns"]} == EXPECTED_TYPES

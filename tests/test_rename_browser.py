@@ -8,7 +8,7 @@ from test_notebook_browser import run_in_new_notebook
 def ask_for_a_table(build_agent, live_page, days=None):
     agent = build_agent(ScriptedLLM(*table_script()))
     page = live_page(agent=agent)
-    cell = run_in_new_notebook(page, "show me flows")
+    cell = run_in_new_notebook(page, "show me flows", scope=("flows",))
     expect(cell.locator(".reply", has_text="Here you go.")).to_be_visible()
     expect(cell.locator(".cell-foot")).to_be_visible()  # the run is over: the cell no longer re-renders
     (table,) = agent.tables.names()

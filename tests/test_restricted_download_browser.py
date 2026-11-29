@@ -32,7 +32,7 @@ def test_download_asks_in_a_dialog_only_for_a_restricted_table(live_page, build_
     restricted_sql = "SELECT apn FROM diameter LIMIT 5"
     steps = [*shown(UNRESTRICTED + " LIMIT 5"), *shown(restricted_sql), *shown(UNKNOWN), [TextChunk("Here you go.")]]
     page = live_page(agent=build_agent(ScriptedLLM(*steps)))
-    cell = run_in_new_notebook(page, "show them")
+    cell = run_in_new_notebook(page, "show them", scope=("IPFIX", "Diameter"))
     expect(cell.locator(".reply", has_text="Here you go.")).to_be_visible()
     plain, restricted, unknown = (cell.locator(".output .display").nth(i) for i in range(3))
     dialog = page.get_by_role("dialog", name="Restricted table")

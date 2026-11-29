@@ -77,7 +77,7 @@ async def test_in_cidr_works_in_llm_generated_query_via_mcp(make_agent):
     )
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="cidr")], [TextChunk("done")])
     agent = await make_agent(llm)
-    await collect(agent, "traffic from 172.30.41.0/24")
+    await collect(agent, "traffic from 172.30.41.0/24", scope=("flows",))
     meta = last_tool_result(llm.calls[1])
     assert meta["success"] is True and meta["row_count"] == 1
     assert agent.fetch_rows(meta["result_table"])["rows"] == [[8443, 2]]

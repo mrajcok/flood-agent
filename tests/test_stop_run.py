@@ -29,9 +29,9 @@ class HangingLLM:
         await asyncio.Event().wait()
 
 
-async def stopped_run(agent, notebook, prompt="q"):
+async def stopped_run(agent, notebook, prompt="q", scope=()):
     """Run a cell until it has streamed some text, stop it, and return all its events."""
-    cell = add_ai_cell(agent, notebook, prompt=prompt)
+    cell = add_ai_cell(agent, notebook, prompt=prompt, scope=scope)
     events = []
     async for ev in agent.notebooks.run_cell(notebook, cell):
         events.append(ev)
@@ -59,11 +59,12 @@ async def test_stopping_after_earlier_calls_keeps_them_and_a_valid_history(make_
     llm = HangingLLM([TextChunk("Looking."), tool_call("run_query", sql=SQL, title="t")])
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    events = await stopped_run(agent, nb)
+    events = await stopped_run(agent, nb, scope=("flows",))
 
     messages = run_of(agent, nb)["messages"]
-    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant"]  # the finished call, its result, then the stop note
-    assert messages[1]["tool_calls"]
+    # the addition, the prompt, the finished call, its result, then the stop note
+    assert [m["role"] for m in messages] == ["user", "user", "assistant", "tool", "assistant"]
+    assert messages[2]["tool_calls"]
     trace = next(e.trace for e in events if isinstance(e, TraceReady))
     assert trace["totals"]["llm_steps"] == 2
 
@@ -71,18 +72,18 @@ async def test_stopping_after_earlier_calls_keeps_them_and_a_valid_history(make_
 async def test_a_run_announces_each_llm_call_and_each_trace_entry_as_it_happens(make_agent):
     llm = ScriptedLLM([tool_call("run_query", sql=SQL, title="t")], [TextChunk("done")])
     agent = await make_agent(llm)
-    events = await collect(agent, "q")
+    events = await collect(agent, "q", scope=("flows",))
     assert [e.number for e in events if isinstance(e, LlmCallStarted)] == [1, 2]
     live = [e.entry["kind"] for e in events if isinstance(e, TraceLive)]
-    assert live[:2] == ["llm_step", "tool_call"] and live.count("llm_step") == 2
+    assert live[:3] == ["scope_added", "llm_step", "tool_call"] and live.count("llm_step") == 2
     order = [type(e).__name__ for e in events if isinstance(e, (LlmCallStarted, TraceLive))]
-    assert order[0] == "LlmCallStarted"
+    assert order[:2] == ["TraceLive", "LlmCallStarted"]  # the addition is traced before the first call
 
 
 async def test_a_stopped_run_keeps_the_table_its_query_registered_with_that_run(make_agent):
     agent = await make_agent(HangingLLM([tool_call("run_query", sql=SQL, title="Ports")]))
     nb = agent.notebooks.create_notebook()
-    await stopped_run(agent, nb, "ports please")
+    await stopped_run(agent, nb, "ports please", scope=("flows",))
 
     (table,) = tables_in(agent, nb)
     cell = agent.notebooks.notebook_page(nb).cells[0]
@@ -94,7 +95,7 @@ async def test_a_run_stopped_the_instant_its_tool_call_returns_still_registers_t
     agent = await make_agent(HangingLLM([tool_call("run_query", sql=SQL, title="Ports")]))
     real_call_tool = McpConnection.call_tool
     nb = agent.notebooks.create_notebook()
-    cell = add_ai_cell(agent, nb, prompt="ports please")
+    cell = add_ai_cell(agent, nb, prompt="ports please", scope=("flows",))
 
     async def stop_after_the_call(self, *args, **kwargs):
         result = await real_call_tool(self, *args, **kwargs)
@@ -117,7 +118,7 @@ async def test_a_registration_failure_is_not_reported_as_the_tool_failing(make_a
 
     agent.tables.register_for = broken
     nb = agent.notebooks.create_notebook()
-    await stopped_run(agent, nb, "ports please")
+    await stopped_run(agent, nb, "ports please", scope=("flows",))
 
     tool_messages = [m["content"] for m in run_of(agent, nb)["messages"] if m["role"] == "tool"]
     assert tool_messages and "could not be recorded" in tool_messages[0]

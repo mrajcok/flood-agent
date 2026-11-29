@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import ScriptedLLM, all_telemetry_values, mcp_children, tool_call
+from conftest import SHIPPED_SEMANTIC_LAYER, ScriptedLLM, all_telemetry_values, mcp_children, tool_call
 
 from flood_agent.evalset import runner
 from flood_agent.evalset.golden import Question
@@ -12,12 +12,18 @@ from flood_agent.llm import TextChunk
 
 Q = Question(
     id="top-dport",
-    question="Which destination port carried the most bytes? Return dport and total bytes.",
+    question="Which destination port carried the most flow bytes? Return dport and total bytes.",
     sql="SELECT dport, SUM(bytes) AS total FROM flows GROUP BY dport ORDER BY total DESC LIMIT 1",
 )
 GOOD = Q.sql
 DONE = [TextChunk("done")]
-REAL_LAYER = Path(__file__).parent.parent / "semantic_layer.yaml"  # the shipped one, which has keywords
+
+
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer, which has keywords: a case's scope, which its queries are limited to, is what they
+    match in its question."""
+    return SHIPPED_SEMANTIC_LAYER
 
 
 def query(sql, call_id="c1"):
@@ -50,9 +56,11 @@ async def test_eval_run_leaves_no_mcp_server_processes_behind(telemetry_db, sema
     assert mcp_children() == []
 
 
-async def test_a_case_runs_with_the_scope_the_matcher_picks_from_its_question(telemetry_db, tmp_path):
+async def test_a_case_runs_with_the_scope_the_matcher_picks_from_its_question(
+    telemetry_db, semantic_layer_path, tmp_path
+):
     q = Question(id="dns-join", question="Which destination port had the most flow bytes? Ignore DNS.", sql=GOOD)
-    r, llm = await run_one([query(GOOD), DONE], telemetry_db, REAL_LAYER, tmp_path, question=q)
+    r, llm = await run_one([query(GOOD), DONE], telemetry_db, semantic_layer_path, tmp_path, question=q)
     addition, prompt = llm.calls[0][-2:]
     assert r.correct and prompt["content"] == q.question
     assert addition["content"].startswith("[Semantic Layer: flows, dns_metadata]\n")
@@ -100,7 +108,7 @@ async def test_any_successful_result_table_may_match(telemetry_db, semantic_laye
 
 
 async def test_ordered_question_requires_order(telemetry_db, semantic_layer_path, tmp_path):
-    q = Question(id="o", question="ports by bytes, biggest first", ordered=True,
+    q = Question(id="o", question="flow ports by bytes, biggest first", ordered=True,
                  sql="SELECT dport FROM flows GROUP BY dport ORDER BY SUM(bytes) DESC")
     asc = "SELECT dport FROM flows GROUP BY dport ORDER BY SUM(bytes) ASC"
     r, _ = await run_one([query(asc), DONE], telemetry_db, semantic_layer_path, tmp_path, question=q)
@@ -243,13 +251,13 @@ def sent_text(llm) -> str:
 
 
 async def test_a_question_with_a_sql_cell_above_sends_what_the_cell_ran(telemetry_db, semantic_layer_path, tmp_path):
-    q = Question(id="q", question="Which port is first above?", sql=GOOD,
+    q = Question(id="q", question="Which flow port is first above?", sql=GOOD,
                  above=[{"kind": "sql", "sql": "SELECT dport, SUM(bytes) AS b FROM flows GROUP BY dport"}])
     r, llm = await run_one([query(GOOD), DONE], telemetry_db, semantic_layer_path, tmp_path, q)
     sent = llm.calls[0]
     assert r.correct
     assert any(m["role"] == "user" and m["content"].startswith("[SQL Cell, run by the user] SELECT dport") for m in sent)
-    assert sent[-1] == {"role": "user", "content": "Which port is first above?"}
+    assert sent[-1] == {"role": "user", "content": "Which flow port is first above?"}
 
 
 async def test_only_ticked_markdown_and_a_show_cell_reach_the_question(telemetry_db, semantic_layer_path, tmp_path):
@@ -265,7 +273,7 @@ async def test_only_ticked_markdown_and_a_show_cell_reach_the_question(telemetry
 
 
 async def test_the_judge_reads_only_the_ai_cells_tables_not_those_of_cells_above(telemetry_db, semantic_layer_path, tmp_path):
-    q = Question(id="q", question="top port", sql=GOOD, above=[{"kind": "sql", "sql": GOOD}])
+    q = Question(id="q", question="top flow port", sql=GOOD, above=[{"kind": "sql", "sql": GOOD}])
     wrong = "SELECT dport, SUM(bytes) AS total FROM flows GROUP BY dport ORDER BY total ASC LIMIT 1"
     r, _ = await run_one([query(wrong), DONE], telemetry_db, semantic_layer_path, tmp_path, q)
     assert not r.correct  # the correct table above does not count

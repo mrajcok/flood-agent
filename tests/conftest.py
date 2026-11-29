@@ -213,14 +213,15 @@ def all_telemetry_values(path: Path) -> set[str]:
 
 def leakable_values(path: Path, canned) -> set[str]:
     """Telemetry values that must never reach the LLM. Values the Canned Prompt's own script names
-    (e.g. the victim IP) are not leaks. The generated data the DNS prompts run on also has many short
+    (e.g. the victim IP), and the examples in the shipped Semantic Layer, which add_to_scope sends, are not
+    leaks. The generated data the DNS prompts run on also has many short
     plain numbers that the SQL text contains by coincidence (1000, 3600, 15000), so for them a
     number is only checked from 6 digits up; large counts, byte totals and IPs as integers still are."""
-    script = repr(canned)
+    known = repr(canned) + SHIPPED_SEMANTIC_LAYER.read_text()
     min_digits = 6 if needs_generated_data(canned.id) else 4
     return {
         v for v in all_telemetry_values(path)
-        if len(v) >= (min_digits if v.isdigit() else 4) and v not in script
+        if len(v) >= (min_digits if v.isdigit() else 4) and v not in known
     }
 
 
@@ -701,12 +702,13 @@ def mcp_children() -> list[int]:
 
 async def collect(
     agent: Agent, message: str, notebook: str | None = None, max_result_rows: int = 1_000_000,
-    model: str | None = None, effort: str | None = None,
+    model: str | None = None, effort: str | None = None, scope: tuple[str, ...] = (),
 ):
-    """Run `message` as a new AI Cell at the end of `notebook` (a new notebook if None) and return its events.
-    The cell is the notebook's last afterwards."""
+    """Run `message` as a new AI Cell at the end of `notebook` (a new notebook if None), with the tables `scope` ticked,
+    and return its events. The cell is the notebook's last afterwards."""
     notebook = notebook or agent.notebooks.create_notebook()
-    cell = add_ai_cell(agent, notebook, prompt=message, model=model, effort=effort, max_rows=max_result_rows)
+    cell = add_ai_cell(agent, notebook, prompt=message, model=model, effort=effort, max_rows=max_result_rows,
+                       scope=scope)
     return [e async for e in agent.notebooks.run_cell(notebook, cell)]
 
 

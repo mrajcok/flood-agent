@@ -35,7 +35,7 @@ def test_a_rejected_lookup_table_keeps_the_dialog_open_with_the_error(live_page)
 
 
 def ask_for_a_table(page):
-    cell = run_in_new_notebook(page, "show me flows")
+    cell = run_in_new_notebook(page, "show me flows", scope=("flows",))
     expect(cell.locator(".reply", has_text="Here you go.")).to_be_visible()
     return cell
 

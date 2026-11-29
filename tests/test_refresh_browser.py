@@ -27,7 +27,7 @@ def ask_for_recent_table(build_agent, live_page, monkeypatch, script=None):
     ]))
     agent = build_agent(llm, clock=clock)
     page = live_page(agent=agent)
-    run_in_new_notebook(page, "recent flows")
+    run_in_new_notebook(page, "recent flows", scope=("flows",))
     expect(page.locator(".reply", has_text=("Here you go." if script is None else "Here is the chart."))).to_be_visible()
     expect(page.locator(".cell-foot")).to_be_visible()  # the run is over: the cell no longer re-renders
     (table,) = agent.tables.names()

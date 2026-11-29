@@ -15,15 +15,16 @@ async def test_an_ai_cell_run_starts_from_the_context_above_and_records_its_tabl
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
     add_markdown_cell(agent, nb, "hi", send_to_ai=True)
-    cell = add_ai_cell(agent, nb, prompt="ports please")
+    cell = add_ai_cell(agent, nb, prompt="ports please", scope=("flows",))
 
     [e async for e in agent.notebooks.run_cell(nb, cell)]
 
     first, second = llm.calls
-    assert [(m["role"], m["content"]) for m in first[1:]] == [
-        ("user", "[Markdown note] hi"), ("user", "ports please")]
+    note, addition, prompt = first[1:]
+    assert (note["content"], prompt["content"]) == ("[Markdown note] hi", "ports please")
+    assert addition["content"].startswith("[Semantic Layer: flows]\n")
     run = run_of(agent, nb)
-    assert [m["role"] for m in run["messages"]] == ["user", "assistant", "tool", "assistant"]
+    assert [m["role"] for m in run["messages"]] == ["user", "user", "assistant", "tool", "assistant"]
     [table] = agent.tables.tables_of_run(cell, run["id"])
     assert table.owner == CellRun(cell, run["id"])
     # the Result Tables the system prompt lists are worked out again before every step

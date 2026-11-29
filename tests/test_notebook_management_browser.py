@@ -4,7 +4,7 @@ import re
 
 from conftest import ScriptedLLM, add_below, table_script, tool_call
 from playwright.sync_api import expect
-from test_notebook_browser import open_new_notebook, run, write_prompt
+from test_notebook_browser import open_new_notebook, run, tick, write_prompt
 from test_notebooks import SQL
 
 from flood_agent.llm import TextChunk
@@ -84,6 +84,7 @@ def test_collapse_and_expand_outputs_hide_the_output_but_keep_the_prompt(live_pa
     page = live_page(agent=build_agent(llm))
     cell = open_new_notebook(page)
     write_prompt(cell, "busiest port?")
+    tick(cell, "flows")
     run(cell)
     expect(cell.locator(".reply")).to_contain_text("8443")
     page.get_by_role("button", name="Collapse outputs").click()
@@ -98,6 +99,7 @@ def test_with_outputs_collapsed_one_cell_can_show_and_hide_its_own_output(live_p
     page = live_page(agent=build_agent(llm))
     first = open_new_notebook(page)
     write_prompt(first, "busiest port?")
+    tick(first, "flows")
     run(first)
     expect(first.locator(".reply")).to_contain_text("8443")
     add_below(page, "ai", first)
@@ -128,6 +130,7 @@ def test_traces_off_hides_the_trace_line_and_context_meter_but_keeps_status_badg
     page = live_page(agent=build_agent(llm))
     cell = open_new_notebook(page)
     write_prompt(cell, "ports")
+    tick(cell, "flows")
     run(cell)
     meter = cell.locator(".cell-foot .ctx")
     expect(meter).to_be_visible()
@@ -149,6 +152,7 @@ def test_table_info_off_hides_a_cells_table_name_line(live_page, build_agent):
     page = live_page(agent=build_agent(ScriptedLLM(*table_script())))
     cell = open_new_notebook(page)
     write_prompt(cell, "ports")
+    tick(cell, "flows")
     run(cell)
     expect(cell.locator(".table-name").first).to_be_visible()
     page.get_by_label("Table info").uncheck()

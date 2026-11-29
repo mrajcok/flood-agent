@@ -186,7 +186,7 @@ def test_everyone_reads_the_same_telemetry_database(alice, bob):
 def test_an_ai_cell_creates_its_result_table_in_the_signed_in_users_results_database(alice, bob, agent, llm):
     llm.steps = table_script()
 
-    ask(bob, "top ports")
+    ask(bob, "top ports", scope="flows")
 
     (table,) = agent.for_user(BOB).tables.names()
     in_database = "SELECT name FROM sqlite_master WHERE name = ?"

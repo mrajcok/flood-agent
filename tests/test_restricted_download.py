@@ -85,7 +85,8 @@ def client(web_client, agent):
 def run_ai_cell(client, agent, prompt: str) -> None:
     notebook = agent.notebooks.create_notebook()
     cell = add_ai_cell(agent, notebook, prompt=prompt)
-    run = client.post(f"/n/{notebook}/cells/{cell}/run", data={"prompt": prompt, "max_rows": "50"})
+    run = client.post(f"/n/{notebook}/cells/{cell}/run",
+                      data={"prompt": prompt, "max_rows": "50", "scope": "diameter"})
     assert run.status_code == 200, run.text
     client.get(f"/n/{notebook}/cells/{cell}/stream")
 

@@ -17,7 +17,7 @@ def shown_table(build_agent, web_client):
         [TextChunk("here")],
     )
     client = web_client(build_agent(llm, clock=clock, result_ttl_ms=DAY))
-    _, _, body = ask(client, "ports")
+    _, _, body = ask(client, "ports", scope="flows")
     rows_url = body.split('data-rows-url="')[1].split('"')[0]
     return client, clock, re.search(r"/api/results/([^/]+)/rows", rows_url).group(1)
 

@@ -24,7 +24,7 @@ async def test_a_count_query_emits_a_count_display_in_reply_order(make_agent):
     llm = counted()
     agent = await make_agent(llm, clock=clock)
 
-    events = await collect(agent, "how many flows?")
+    events = await collect(agent, "how many flows?", scope=("flows",))
 
     shown = [e for e in events if isinstance(e, CountEvent)]
     assert [(e.title, e.value, e.sql, e.computed_at_ms) for e in shown] == [("All flows", 3, COUNT, 1_700_000_000_000)]
@@ -49,7 +49,7 @@ def ask(build_agent, web_client, llm=None, **overrides):
     clock = Clock(1_700_000_000_000)
     agent = build_agent(llm or counted(), clock=clock, **overrides)
     client = web_client(agent)
-    nb, _, stream = run_in_notebook(client, "go")
+    nb, _, stream = run_in_notebook(client, "go", scope="flows")
     return client, agent, clock, nb, stream
 
 
@@ -86,7 +86,7 @@ async def test_a_mixed_step_shows_its_displays_in_call_order_live_and_after_a_re
     )
     agent = await make_agent(llm)
 
-    events = await collect(agent, "show me")
+    events = await collect(agent, "show me", scope=("flows",))
 
     live = ["count" if isinstance(e, CountEvent) else e.kind for e in events if isinstance(e, (CountEvent, DisplayEvent))]
     (nb,) = [n["id"] for n in agent.notebooks.list_notebooks()]

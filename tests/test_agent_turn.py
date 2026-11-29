@@ -30,7 +30,7 @@ def top_ports_script():
 
 async def test_question_streams_text_and_yields_table_display_with_rows(make_agent):
     agent = await make_agent(top_ports_script())
-    events = await collect(agent, "top destination ports by bytes?")
+    events = await collect(agent, "top destination ports by bytes?", scope=("flows",))
 
     text = "".join(e.text for e in events if isinstance(e, TextDelta))
     assert text == "Here is the table of top ports."
@@ -47,7 +47,7 @@ async def test_question_streams_text_and_yields_table_display_with_rows(make_age
 
 async def test_run_query_returns_only_query_metadata(make_agent):
     llm = top_ports_script()
-    await collect(await make_agent(llm), "q")
+    await collect(await make_agent(llm), "q", scope=("flows",))
     meta = last_tool_result(llm.calls[1])
     assert set(meta) == {"success", "result_table", "columns", "row_count"}
     assert meta["success"] is True
@@ -60,7 +60,7 @@ async def test_result_table_lives_in_results_db_with_tool_chosen_name(make_agent
         [tool_call("run_query", sql=TOP_PORTS_SQL, title="evil_name; DROP TABLE flows")],
         [TextChunk("done")],
     )
-    await collect(await make_agent(llm), "q")
+    await collect(await make_agent(llm), "q", scope=("flows",))
     name = last_tool_result(llm.calls[1])["result_table"]
     assert re.fullmatch(r"rt_\d{8}_\d{6}(_\d+)?", name) and ";" not in name
 

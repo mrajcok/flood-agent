@@ -9,6 +9,7 @@ def ran_page(live_page, build_agent):
     page = live_page(agent=build_agent(ScriptedLLM(*answer_with_table_and_chart())))
     page.get_by_role("button", name="New notebook").click()
     page.get_by_placeholder("Write a prompt").fill("top ports")
+    page.get_by_label("flows", exact=True).check()
     page.get_by_role("button", name="Run").click()
     expect(page.locator(".cellblock.ai .display.chart").first).to_be_visible()
     expect(page.get_by_role("button", name="Copy to Markdown Cell")).to_be_visible()

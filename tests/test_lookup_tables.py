@@ -20,7 +20,7 @@ def add(client, name, rows, overwrite=False):
 
 def run_cell(client, message="hello"):
     """Run an AI Cell in a new notebook; returns its stream."""
-    return ask(client, message)[2]
+    return ask(client, message, scope="flows")[2]
 
 
 def describe(name, call_id="c1"):

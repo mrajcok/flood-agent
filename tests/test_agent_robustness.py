@@ -55,7 +55,7 @@ async def test_invalid_json_arguments_give_the_llm_an_error_not_a_crash(make_age
         [tool_call("run_query", "c2", sql=SQL, title="t")],
         [TextChunk("recovered")],
     )
-    events = await collect(await make_agent(llm), "q")
+    events = await collect(await make_agent(llm), "q", scope=("flows",))
     assert isinstance(events[-1], TurnEnd) and text_of(events) == "recovered"
     first = last_tool_result(llm.calls[1])
     assert first["success"] is False and "JSON" in first["error"]
@@ -211,14 +211,14 @@ async def test_consumer_stopping_early_leaves_the_server_running_and_the_next_tu
     try:
         (server,) = mcp_children()
         nb = agent.notebooks.create_notebook()
-        gen = agent.notebooks.run_cell(nb, add_ai_cell(agent, nb, prompt="q"))
+        gen = agent.notebooks.run_cell(nb, add_ai_cell(agent, nb, prompt="q", scope=("flows",)))
         async for event in gen:
             if isinstance(event, TextDelta):
                 break
         await gen.aclose()
         assert mcp_children() == [server]  # still running after the consumer left
         llm.steps = [[tool_call("run_query", "c2", sql=SQL, title="t")], [TextChunk("fine")]]
-        events = await collect(agent, "again")
+        events = await collect(agent, "again", scope=("flows",))
         assert isinstance(events[-1], TurnEnd) and text_of(events) == "fine"
         assert last_tool_result(llm.calls[-1])["success"] is True
     finally:
@@ -259,10 +259,10 @@ async def test_next_turn_succeeds_on_a_replacement_server_after_the_server_was_k
     agent = build_agent(llm)
     await agent.start()
     try:
-        await collect(agent, "q1")
+        await collect(agent, "q1", scope=("flows",))
         (old,) = mcp_children()
         await kill_mcp_servers_and_settle(agent)
-        events = await collect(agent, "q2")
+        events = await collect(agent, "q2", scope=("flows",))
         assert isinstance(events[-1], TurnEnd) and text_of(events) == "two"
         assert last_tool_result(llm.calls[-1])["success"] is True
         (new,) = mcp_children()
@@ -321,7 +321,7 @@ async def test_failed_restart_is_a_turn_error_with_an_error_trace_entry(build_ag
 async def first_notebook_table(agent, llm):
     nb = agent.notebooks.create_notebook()
     llm.steps = [[tool_call("run_query", "c1", sql=SQL, title="t")], [TextChunk("ok")]]
-    await collect(agent, "first", nb)
+    await collect(agent, "first", nb, scope=("flows",))
     return tables_in(agent, nb)[0].name
 
 
@@ -339,7 +339,7 @@ async def test_show_tools_display_another_notebooks_live_result_table(make_agent
     elsewhere = await first_notebook_table(agent, llm)
 
     llm.steps = [[tool_call(tool, "c1", **show_args(tool, elsewhere))], [TextChunk("done")]]
-    events = await collect(agent, "other notebook")
+    events = await collect(agent, "other notebook", scope=("flows",))
     assert last_tool_result(llm.calls[-1])["success"] is True
     assert [e.result_table for e in events if isinstance(e, DisplayEvent)] == [elsewhere]
 
@@ -353,7 +353,7 @@ async def test_show_tools_refuse_expired_and_unknown_tables_alike(make_agent, to
 
     llm.steps = [[tool_call(tool, "c1", **show_args(tool, gone))], [tool_call(tool, "c2", **show_args(tool, "rt_deadbeef"))],
                  [TextChunk("done")]]
-    events = await collect(agent, "other notebook")
+    events = await collect(agent, "other notebook", scope=("flows",))
     expired = tool_msgs(llm.calls[-2])[-1]
     missing = last_tool_result(llm.calls[-1])
     assert expired["success"] is False
@@ -458,7 +458,7 @@ async def test_each_steps_text_starts_a_new_paragraph_unless_a_display_came_betw
         lambda msgs: [tool_call("show_table", "c3", result_table=last_tool_result(msgs)["result_table"])],
         [TextChunk("That is the table.")],
     )
-    events = await collect(await make_agent(llm), "q")
+    events = await collect(await make_agent(llm), "q", scope=("flows",))
     assert [e.text for e in events if isinstance(e, TextDelta)] == [
         "Counting:", "Here they are:", "That is the table."]  # the Count Display is a block of its own
     assert [type(e).__name__ for e in events if isinstance(e, (TextDelta, DisplayEvent))] == [

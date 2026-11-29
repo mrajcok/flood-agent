@@ -22,8 +22,8 @@ def table_of(client, nb):
 def two_notebooks_with_tables(build_agent, web_client, **overrides):
     """Notebooks A and B each create one Result Table. Returns (client, a, b, a_table, b_table)."""
     client = web_client(build_agent(ScriptedLLM(*table_script(), *table_script()), **overrides))
-    a, _, _ = ask(client, "top ports")
-    b, _, _ = ask(client, "top talkers")
+    a, _, _ = ask(client, "top ports", scope="flows")
+    b, _, _ = ask(client, "top talkers", scope="flows")
     return client, a, b, table_of(client, a), table_of(client, b)
 
 
@@ -55,9 +55,9 @@ def test_renamed_tables_are_listed_as_saved_tables_and_rt_ones_as_result_tables(
 def test_result_tables_past_their_retention_are_left_out(build_agent, web_client):
     clock = Clock()
     client = web_client(build_agent(ScriptedLLM(*table_script(), *table_script()), clock=clock, result_ttl_ms=DAY))
-    a, _, _ = ask(client, "top ports")
+    a, _, _ = ask(client, "top ports", scope="flows")
     clock.ms += DAY // 2
-    b, _, _ = ask(client, "top talkers")
+    b, _, _ = ask(client, "top talkers", scope="flows")
     a_table, b_table = table_of(client, a), table_of(client, b)
     clock.ms += DAY // 2 + 1000  # A's table is past its Retention, not yet swept; B's is still live
     assert client.get("/api/tables").json()["result"] == [b_table]

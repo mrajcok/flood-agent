@@ -16,7 +16,7 @@ CHART = chart_script(
 def ask_for_a_chart(build_agent, live_page):
     agent = build_agent(ScriptedLLM(*CHART))
     page = live_page(agent=agent)
-    run_in_new_notebook(page, "chart it")
+    run_in_new_notebook(page, "chart it", scope=("flows",))
     expect(page.locator(".display.chart canvas")).to_be_visible()
     expect(page.locator(".drawer")).to_have_count(0)  # the layout stops moving once the live trace has folded away
     (table,) = agent.tables.names()

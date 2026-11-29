@@ -32,7 +32,7 @@ async def ran_cell(make_agent, extra=()):
     llm = ScriptedLLM(*answer_with_table_and_chart(), *extra)
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    cell = add_ai_cell(agent, nb, prompt="top ports")
+    cell = add_ai_cell(agent, nb, prompt="top ports", scope=("flows",))
     await run(agent, nb, cell)
     table = displays_of(agent, nb, cell)[0]["result_table"]
     return agent, llm, nb, cell, table
@@ -85,7 +85,7 @@ async def test_a_ticked_copy_sends_the_text_and_table_names_but_no_rows(make_age
     agent, llm, nb, cell, table = await ran_cell(make_agent, extra=[[TextChunk("ok")]])
     new = agent.notebooks.copy_to_markdown_cell(nb, cell)
     agent.notebooks.save_draft(nb, new, replace(agent.notebooks.cell(nb, new).draft, send_to_ai=True))
-    below = add_ai_cell(agent, nb, prompt="next")
+    below = add_ai_cell(agent, nb, prompt="next", scope=("flows",))
     await run(agent, nb, below)
     note = [m["content"] for m in llm.calls[-1] if str(m.get("content")).startswith("[Markdown note]")]
     assert note == [f"[Markdown note] Port 8443 moved most.\n[Display: table {table}]\n[Display: chart {table}]"]
@@ -95,7 +95,7 @@ async def test_a_ticked_copy_sends_the_text_and_table_names_but_no_rows(make_age
 async def test_an_unticked_copy_sends_nothing(make_agent):
     agent, llm, nb, cell, _ = await ran_cell(make_agent, extra=[[TextChunk("ok")]])
     agent.notebooks.copy_to_markdown_cell(nb, cell)
-    below = add_ai_cell(agent, nb, prompt="next")
+    below = add_ai_cell(agent, nb, prompt="next", scope=("flows",))
     await run(agent, nb, below)
     assert not any(str(m.get("content")).startswith("[Markdown note]") for m in llm.calls[-1])
 
@@ -111,7 +111,8 @@ def test_the_page_renders_embedded_displays_and_the_endpoints_copy(build_agent, 
     llm = ScriptedLLM(*answer_with_table_and_chart())
     client = web_client(build_agent(llm))
     nb, cell = new_notebook(client)
-    client.post(f"/n/{nb}/cells/{cell}/run", data={"prompt": "p", "model": "anthropic/claude-sonnet-5.5", "effort": "high", "max_rows": "1000"})
+    client.post(f"/n/{nb}/cells/{cell}/run", data={"prompt": "p", "model": "anthropic/claude-sonnet-5.5", "effort": "high",
+                                                "max_rows": "1000", "scope": "flows"})
     client.get(f"/n/{nb}/cells/{cell}/stream")
 
     preview = client.get(f"/n/{nb}/cells/{cell}/copy-to-markdown").json()

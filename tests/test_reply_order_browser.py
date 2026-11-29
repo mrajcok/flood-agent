@@ -36,7 +36,7 @@ def order_in(output):
 
 def test_text_before_a_table_shows_above_it_and_text_after_below_it(live_page, build_agent):
     page = live_page(agent=build_agent(ScriptedLLM(*reply_script())))
-    cell = run_in_new_notebook(page, "show me ports")
+    cell = run_in_new_notebook(page, "show me ports", scope=("flows",))
     expect(cell.locator(".cell-foot")).to_be_visible()  # the run is done
     expect(cell.locator(".display table")).to_be_visible()
     expected = ["text: Here they are:", "display", "text: That is the table."]

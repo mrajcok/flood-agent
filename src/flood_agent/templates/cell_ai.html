@@ -25,6 +25,28 @@
                  this.scope = this.tables.filter(t => t === table ? on : this.scope.includes(t));
                  this.scopeManual = true; this.save();
                },
+               scopeTimer: null,
+               queueScope() {
+                 /* The prompt is being edited: once typing pauses, ask which boxes it calls for. */
+                 clearTimeout(this.scopeTimer);
+                 this.scopeTimer = setTimeout(() => this.askScope(), 400);
+               },
+               askScope() {
+                 /* The server saves the prompt and its ticks in the Draft and answers with the boxes (scope_row.html),
+                    which tell `adopt`. It takes its turn with the saves, and never starts once a Run has. */
+                 this.inTurn(() => {
+                   if (this.running || this.starting || !this.$root.isConnected) return;
+                   return htmx.ajax('POST', '/n/{{ notebook_id }}/cells/{{ cell.id }}/scope', {
+                     source: this.$refs.prompt, target: this.$root.querySelector('.scope-row'), swap: 'outerHTML',
+                     values: { prompt: this.prompt } });
+                 });
+               },
+               adopt(ticked) {
+                 /* Add the server's ticks to the Cell's. Not over a box changed by hand while the request was out, nor
+                    once a Run has started: it ran with the boxes as they were. */
+                 if (this.running || this.starting || this.scopeManual) return;
+                 this.scope = this.tables.filter(t => this.scope.includes(t) || ticked.includes(t));
+               },
                ran: {{ cell.ran | tojson | forceescape }},
                get edited() {
                  /* The Draft differs from what ran: the old output stays, marked, and cells below are sent what ran.
@@ -59,14 +81,18 @@
                  this.customRows = false; this.maxRows = v; this.save();
                },
                saving: null, starting: false,
+               inTurn(send) {
+                 /* Requests that write the Draft go one at a time, in order: a blur's save and the click's that
+                    follows it would otherwise race, and the older text could land last. A failure is not worth
+                    interrupting for. */
+                 return this.saving = (this.saving || Promise.resolve()).then(send).catch(() => {});
+               },
                save() {
-                 /* Keep the Draft, so a reload shows what was typed; a failure is not worth interrupting for.
-                    Saves go one at a time, in order: a blur's save and the click's that follows it would
-                    otherwise race, and the older text could land last. */
+                 /* Keep the Draft, so a reload shows what was typed. It sends the Draft as it is when its turn comes,
+                    with any ticks a scope request before it brought. */
                  if (this.running || this.starting) return;
-                 const body = this.fields();
-                 return this.saving = (this.saving || Promise.resolve()).then(() =>
-                   fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/draft', { method: 'POST', body }).catch(() => {}));
+                 return this.inTurn(() => fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/draft',
+                   { method: 'POST', body: this.fields() }));
                },
                async run() {
                  if (this.running || this.starting || busy || !this.prompt.trim()) return;
@@ -147,22 +173,8 @@
       </ul>
     </div>
     <textarea class="cell-prompt autosize" x-show="!fake" rows="1" placeholder="Write a prompt (Shift-Enter to run)" aria-label="Prompt" x-model="prompt"
-              @blur="save()" @keydown.shift.enter.prevent="run()" {% if cell.running %}readonly{% else %}:readonly="running"{% endif %}></textarea>
-    <div class="scope-row" role="group" aria-label="Semantic layer">
-      <span>Semantic layer:</span>
-      {% for box in cell.scope_boxes %}
-      {% set added_by = cell.inherited.get(box.table) %}
-      <label class="scope-box"><input type="checkbox" value="{{ box.table }}"
-          {%- if added_by is not none or box.table in cell.scope %} checked{% endif %}
-          {%- if added_by is not none or cell.running %} disabled{% endif %}
-          :checked="'{{ box.table }}' in inherited || scope.includes('{{ box.table }}')"
-          :disabled="running || starting || '{{ box.table }}' in inherited"
-          @change="tick('{{ box.table }}', $el.checked)">
-        <span class="scope-label">{{ box.label }}</span>
-        <small x-show="'{{ box.table }}' in inherited" {% if added_by is none %}x-cloak{% endif %}
-               x-text="'{{ box.table }}' in inherited ? 'added by [' + inherited['{{ box.table }}'] + ']' : ''">{% if added_by is not none %}added by [{{ added_by }}]{% endif %}</small></label>
-      {% endfor %}
-    </div>
+              x-ref="prompt" @input="queueScope()" @blur="save()" @keydown.shift.enter.prevent="run()" {% if cell.running %}readonly{% else %}:readonly="running"{% endif %}></textarea>
+    {% include "scope_row.html" %}
     <p class="cell-error" role="alert" x-show="error" x-text="error" x-cloak></p>
 
     <button type="button" class="linkish output-toggle" @click="$el.closest('.cellblock').classList.toggle('output-shown')"><span class="show-label">Show output</span><span class="hide-label">Hide output</span></button>

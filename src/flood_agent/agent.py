@@ -100,7 +100,7 @@ def build_parts(config: AgentConfig, user: str, semantic_layer: SemanticLayer, c
     sql_cells = SqlCellRuns(store, tables, replacement, runner, config.clock)
     ai_cells = AiCellRuns(user, store, tables, semantic_layer, client_for, connection, started, config.choices.spec_of,
                           config.max_llm_steps, config.max_failed_attempts, config.clock)
-    notebooks = Notebooks(store, tables, sql_cells, ai_cells, config.choices)
+    notebooks = Notebooks(store, tables, sql_cells, ai_cells, config.choices, semantic_layer)
     return Parts(databases, store, tables, replacement, sql_cells, ai_cells, notebooks, runner,
                  PublicKeys(databases.app_db, config.clock))
 

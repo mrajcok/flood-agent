@@ -4,7 +4,7 @@ boxes that lock on an open page when a Cell above adds their table."""
 from pathlib import Path
 
 import pytest
-from conftest import ScriptedLLM, add_below
+from conftest import GatedLLM, ScriptedLLM, add_below, tool_call
 from playwright.sync_api import expect
 from test_cell_operations_browser import operate
 from test_notebook_browser import open_new_notebook, write_prompt
@@ -127,3 +127,22 @@ def test_a_run_uses_the_boxes_as_submitted_and_no_scope_request_changes_them_aft
     expect(box(cell, "DNS metadata")).not_to_be_checked()
     expect(cell.get_by_text("edited, not run")).to_have_count(0)
     assert not any("[Semantic Layer:" in m["content"] for call in llm.calls for m in call if m["role"] == "user")
+
+
+def test_a_box_ticks_live_when_the_llm_adds_its_table_and_stays_ticked(live_page, build_agent):
+    llm = GatedLLM([tool_call("add_to_scope", table="diameter")], [TextChunk("Added it.")])
+    page = live_page(agent=build_agent(llm))
+    cell = open_new_notebook(page)
+    diameter = cell.get_by_role("checkbox", name="Diameter")
+    write_prompt(cell, "timeouts per peer")
+    cell.get_by_role("button", name="Run").click()
+
+    expect(diameter).to_be_checked()  # while the Run is still going: the second LLM call waits for the gate
+    expect(cell.get_by_role("button", name="Stop")).to_be_visible()
+    expect(cell.get_by_role("checkbox", name="IPFIX")).not_to_be_checked()
+    llm.gate.set()
+
+    expect(cell.get_by_role("button", name="Run")).to_be_visible()
+    expect(diameter).to_be_checked()
+    expect(diameter).to_be_enabled()
+    expect(cell.get_by_text("edited, not run")).to_have_count(0)

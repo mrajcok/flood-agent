@@ -26,7 +26,7 @@
       <p>Before data-reference resolution</p><pre>{{ e.source_spec|tojson(indent=2) }}</pre>
       <p>After resolution</p><pre>{{ e.spec|tojson(indent=2) }}</pre>
     {% elif e.kind == "scope_added" %}
-      <h4>Added to the Semantic Layer scope: {{ e.labels|join(", ") }}</h4>
+      <h4>Added {{ e.labels|join(", ") }} to scope</h4>
       <details class="trace-part"><summary>Sent to the LLM</summary><pre>{{ e.message }}</pre></details>
     {% elif e.kind == "stopped" %}
       <h4>Stopped by the user</h4>

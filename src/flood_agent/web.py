@@ -37,7 +37,16 @@ from flood_agent.cell import (
 from flood_agent.cell_kinds import AI, MARKDOWN, SQL
 from flood_agent.context_usage import context_usage
 from flood_agent.downloads import DownloadRefused, Mode, NoPublicKey
-from flood_agent.events import CountEvent, DisplayEvent, FlagEvent, LlmCallStarted, TextDelta, TraceLive, TurnEnd
+from flood_agent.events import (
+    CountEvent,
+    DisplayEvent,
+    FlagEvent,
+    LlmCallStarted,
+    ScopeAdded,
+    TextDelta,
+    TraceLive,
+    TurnEnd,
+)
 from flood_agent.lookup_tables import InvalidLookupTable
 from flood_agent.model_choices import NO_MODEL
 from flood_agent.notebook import COUNT_KIND, NotebookBusy, PageCell, TablesChoice, UnknownCell, UnknownNotebook
@@ -109,7 +118,7 @@ NOTEBOOK_COUNT_REFRESH = "/api/notebook-displays/{}/refresh"
 
 
 def live_event_sse(ev, key: str, live: LiveCounter, refreshable_counts: bool = True, notebook: bool = False) -> str | None:
-    """The SSE message a streamed event becomes in the live view (text, Displays, steps, flags), for
+    """The SSE message a streamed event becomes in the live view (text, Displays, steps, flags, scope ticks), for
     Notebook cells; None for the events a caller handles itself (Trace, end).
     `key` names the cell in the ids of its live steps. Count Displays are only refreshable
     (display_id); `notebook` says it is a cell's, which refreshes through the notebook endpoint."""
@@ -142,6 +151,8 @@ def live_event_sse(ev, key: str, live: LiveCounter, refreshable_counts: bool = T
             meta = TEMPLATES.get_template("live_meta.html").render(e=ev.entry).strip()
             oob += f'<span hx-swap-oob="innerHTML:#live-meta-{key}-{live.call}">{meta}</span>'
         return _sse("entry", oob)
+    if isinstance(ev, ScopeAdded):  # runs in the Cell's Alpine scope once swapped in: it ticks the boxes
+        return _sse("scope", f'<span x-init="addedToScope({escape(json.dumps(ev.tables))})"></span>')
     if isinstance(ev, FlagEvent):
         return _sse("flag", TEMPLATES.get_template("flag_note.html").render(flags=ev.items))
     return None

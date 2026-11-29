@@ -32,7 +32,14 @@ from flood_agent import logs, queries
 from flood_agent.catalog import CatalogView
 from flood_agent.mcp_protocol import META_MAX_RESULT_ROWS, META_USER
 from flood_agent.notebook_store import rename_data_source
-from flood_agent.tool_outcome import DisplayMade, Failed, TableDescribed, encode, from_query_result
+from flood_agent.tool_outcome import (
+    DisplayMade,
+    Failed,
+    ScopeRequested,
+    TableDescribed,
+    encode,
+    from_query_result,
+)
 from flood_agent.users import user_databases
 
 
@@ -274,6 +281,18 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         if described is None or kind is None:
             return encode(Failed("No such table."))
         return encode(TableDescribed(name, kind, described["columns"], described["row_count"]))
+
+    @mcp.tool()
+    @_in_worker_thread
+    def add_to_scope(table: str, ctx: Context) -> str:
+        """Add a Telemetry table to the Semantic Layer scope when the question needs one whose schema is not yet
+        in the conversation. `table` is its name under telemetry_tables. Returns the table's schema, with any
+        metrics that now apply. Call it before querying the table."""
+        for_caller(ctx)
+        if table not in settings.restricted_columns_by_table:
+            return encode(Failed(
+                "No such Telemetry table. The Semantic Layer names every one under telemetry_tables."))
+        return encode(ScopeRequested(table))
 
     @mcp.tool()
     @_in_worker_thread

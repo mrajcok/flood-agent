@@ -1,4 +1,5 @@
-{# An AI Cell: gutter (Run/Stop, run number), header with the settings chip, prompt, output and footer.
+{# An AI Cell: gutter (Run/Stop, run number), header with the settings chip, prompt, Semantic Layer scope boxes, output
+   and footer.
    `cell` comes from web.cell_view; `models` and `busy` are the notebook's (see notebook.html). #}
 {% set state = "running" if cell.running else (cell.status or "not-run") %}
 <div class="cellblock ai{% if cell.running %} running{% endif %}" id="cell-{{ cell.id }}" data-cell-id="{{ cell.id }}" data-kind="ai" data-state="{{ state }}"
@@ -14,19 +15,61 @@
                  /* Fake Mode: picking a Canned Prompt makes it this cell's prompt and runs it. */
                  this.listOpen = false; this.query = ''; this.prompt = prompt; this.run();
                },
+               tables: {{ cell.scope_boxes | map(attribute='table') | list | tojson | forceescape }},
+               scope: {{ cell.scope | tojson | forceescape }}, scopeManual: {{ cell.scope_manual | tojson }},
+               servedInherited: {{ cell.inherited | tojson | forceescape }},
+               get inherited() { return inheritedScopes['{{ cell.id }}'] || this.servedInherited; },
+               tick(table, on) {
+                 /* Only the Cell's own ticks, in the Semantic Layer's order: an inherited box is locked, and keeps its
+                    own tick as it was. */
+                 this.scope = this.tables.filter(t => t === table ? on : this.scope.includes(t));
+                 this.scopeManual = true; this.save();
+               },
+               scopeTimer: null,
+               queueScope() {
+                 /* The prompt is being edited: once typing pauses, ask which boxes it calls for. */
+                 clearTimeout(this.scopeTimer);
+                 this.scopeTimer = setTimeout(() => this.askScope(), 400);
+               },
+               askScope() {
+                 /* The server saves the prompt and its ticks in the Draft and answers with the boxes (scope_row.html),
+                    which tell `adopt`. It takes its turn with the saves, and never starts once a Run has. */
+                 this.inTurn(() => {
+                   if (this.running || this.starting || !this.$root.isConnected) return;
+                   return htmx.ajax('POST', '/n/{{ notebook_id }}/cells/{{ cell.id }}/scope', {
+                     source: this.$refs.prompt, target: this.$root.querySelector('.scope-row'), swap: 'outerHTML',
+                     values: { prompt: this.prompt } });
+                 });
+               },
+               adopt(ticked) {
+                 /* Add the server's ticks to the Cell's. Not over a box changed by hand while the request was out, nor
+                    once a Run has started: it ran with the boxes as they were. */
+                 if (this.running || this.starting || this.scopeManual) return;
+                 this.scope = this.tables.filter(t => this.scope.includes(t) || ticked.includes(t));
+               },
+               addedToScope(added) {
+                 /* The LLM added these tables mid-Run (add_to_scope). The server has ticked them in the Draft: tick the
+                    boxes to match, as the Run streams. */
+                 this.scope = this.tables.filter(t => added.includes(t) || this.scope.includes(t));
+               },
                ran: {{ cell.ran | tojson | forceescape }},
                get edited() {
                  /* The Draft differs from what ran: the old output stays, marked, and cells below are sent what ran.
                     Live as the user types; the reference rule is the Cell module (cell.py, `edited`): keep them agreeing. */
                  const r = this.ran;
-                 return !!r && (squash(this.prompt) !== squash(r.prompt) || this.model !== r.model || this.effort !== r.effort || String(this.maxRows) !== String(r.max_rows));
+                 return !!r && (squash(this.prompt) !== squash(r.prompt) || this.model !== r.model || this.effort !== r.effort || String(this.maxRows) !== String(r.max_rows) || this.scope.join() !== r.scope.join());
                },
                running: {{ cell.running | tojson }},
                get stale() { return staleIds.includes('{{ cell.id }}'); },
                get spec() { return models.find(m => m.id === this.model) || {}; },
                get efforts() { return this.spec.efforts || []; },
                get chip() { return (this.spec.label || this.model) + ' · ' + (this.effort || 'no effort') + ' · ≤ ' + Number(this.maxRows).toLocaleString('en-US') + ' rows \u25be'; },
-               fields() { return new URLSearchParams({ prompt: this.prompt, model: this.model, effort: this.effort, max_rows: this.maxRows }); },
+               fields() {
+                 const body = new URLSearchParams({ prompt: this.prompt, model: this.model, effort: this.effort, max_rows: this.maxRows });
+                 for (const table of this.scope) body.append('scope', table);
+                 if (this.scopeManual) body.set('scope_manual', 'on');
+                 return body;
+               },
                pickModel() {
                  /* A model offers its own Effort levels: keep the Effort if it offers it, else use the model's default. */
                  if (!this.efforts.includes(this.effort)) this.effort = this.spec.default_effort || '';
@@ -42,27 +85,36 @@
                  if (v === 'custom') { this.customRows = true; this.$nextTick(() => this.$refs.rowsCustom.focus()); return; }
                  this.customRows = false; this.maxRows = v; this.save();
                },
-               saving: null,
+               saving: null, starting: false,
+               inTurn(send) {
+                 /* Requests that write the Draft go one at a time, in order: a blur's save and the click's that
+                    follows it would otherwise race, and the older text could land last. A failure is not worth
+                    interrupting for. */
+                 return this.saving = (this.saving || Promise.resolve()).then(send).catch(() => {});
+               },
                save() {
-                 /* Keep the Draft, so a reload shows what was typed; a failure is not worth interrupting for.
-                    Saves go one at a time, in order: a blur's save and the click's that follows it would
-                    otherwise race, and the older text could land last. */
-                 if (this.running) return;
-                 const body = this.fields();
-                 return this.saving = (this.saving || Promise.resolve()).then(() =>
-                   fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/draft', { method: 'POST', body }).catch(() => {}));
+                 /* Keep the Draft, so a reload shows what was typed. It sends the Draft as it is when its turn comes,
+                    with any ticks a scope request before it brought. */
+                 if (this.running || this.starting) return;
+                 return this.inTurn(() => fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/draft',
+                   { method: 'POST', body: this.fields() }));
                },
                async run() {
-                 if (this.running || busy || !this.prompt.trim()) return;
+                 if (this.running || this.starting || busy || !this.prompt.trim()) return;
                  this.error = ''; this.pop = false;
+                 /* The Run uses the Draft as it is now: no save may land after it, so wait for those under way and
+                    make no more. */
+                 const body = this.fields(); this.starting = true;
                  try {
-                   const r = await fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/run', { method: 'POST', body: this.fields() });
+                   await this.saving;
+                   const r = await fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/run', { method: 'POST', body });
                    if (!r.ok) { this.error = ((await r.json().catch(() => ({}))).detail) || 'Could not run this cell.'; return; }
                    const html = await r.text();
                    const el = this.$root;
                    el.outerHTML = html;  /* the running cell: it opens its own stream */
                    htmx.process(document.getElementById('cell-{{ cell.id }}'));
                  } catch (e) { this.error = 'Could not run this cell. Try again.'; }
+                 finally { this.starting = false; }
                },
                async clearEarlier() {
                  try {
@@ -126,7 +178,8 @@
       </ul>
     </div>
     <textarea class="cell-prompt autosize" x-show="!fake" rows="1" placeholder="Write a prompt (Shift-Enter to run)" aria-label="Prompt" x-model="prompt"
-              @blur="save()" @keydown.shift.enter.prevent="run()" {% if cell.running %}readonly{% else %}:readonly="running"{% endif %}></textarea>
+              x-ref="prompt" @input="queueScope()" @blur="save()" @keydown.shift.enter.prevent="run()" {% if cell.running %}readonly{% else %}:readonly="running"{% endif %}></textarea>
+    {% include "scope_row.html" %}
     <p class="cell-error" role="alert" x-show="error" x-text="error" x-cloak></p>
 
     <button type="button" class="linkish output-toggle" @click="$el.closest('.cellblock').classList.toggle('output-shown')"><span class="show-label">Show output</span><span class="hide-label">Hide output</span></button>
@@ -136,6 +189,7 @@
       <div class="cell-stream" hx-ext="sse" sse-connect="/n/{{ notebook_id }}/cells/{{ cell.id }}/stream" sse-close="end">
         <div class="reply" sse-swap="text,display" hx-swap="beforeend"></div>
         <div sse-swap="flag" hx-swap="beforeend"></div>
+        <div hidden sse-swap="scope" hx-swap="beforeend"></div>
         <div class="live-trace drawer"><div sse-swap="live-step" hx-swap="beforeend"></div><div hidden sse-swap="entry" hx-swap="none"></div></div>
         <span hidden hx-get="/n/{{ notebook_id }}/cells/{{ cell.id }}" hx-trigger="sse:end" hx-target="closest .cellblock" hx-swap="outerHTML"></span>
       </div>

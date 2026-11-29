@@ -253,6 +253,12 @@ def test_the_subscriber_for_flow_golden_names_who_held_the_client_ip_of_those_fl
     assert answer() == []
 
 
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer: the Canned Prompts add its tables to their scope."""
+    return REAL
+
+
 @pytest.mark.generated_data
 @pytest.mark.parametrize("prompt, columns", [
     ("Chart Diameter transactions per hour by interface", ["bucket_ms", "application_id", "records"]),

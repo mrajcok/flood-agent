@@ -24,7 +24,7 @@ async def call(make_agent, name, sql, max_rows=1_000_000):
     """Run one query tool call in an AI Cell; return (the exact text the LLM was sent, agent, trace)."""
     llm = ScriptedLLM([tool_call(name, title="T", sql=sql)], [TextChunk("ok")])
     agent = await make_agent(llm)
-    events = await collect(agent, "go", max_result_rows=max_rows)
+    events = await collect(agent, "go", max_result_rows=max_rows, scope=("flows",))
     sent = [m for m in llm.calls[1] if m["role"] == "tool"][-1]["content"]
     (trace,) = [e.trace for e in events if isinstance(e, TraceReady)]
     return sent, agent, trace, llm
@@ -79,7 +79,7 @@ async def test_count_wrong_shape_is_sent_as_todays_exact_json(make_agent):
 
 
 async def test_unreadable_query_content_reaches_the_llm_only_as_a_generic_failure(make_agent, monkeypatch):
-    async def garbage(self, name, args, user, max_rows):
+    async def garbage(*args):
         return SimpleNamespace(content=[TextContent(type="text", text="oops 10.1.2.3")], isError=False)
 
     monkeypatch.setattr(McpConnection, "call_tool", garbage)
@@ -93,13 +93,13 @@ async def test_unreadable_query_content_reaches_the_llm_only_as_a_generic_failur
 async def test_unreadable_query_content_counts_toward_the_retry_limit(make_agent, monkeypatch):
     from flood_agent import ai_cell_run
 
-    async def garbage(self, name, args, user, max_rows):
+    async def garbage(*args):
         return SimpleNamespace(content=[TextContent(type="text", text="oops 10.1.2.3")], isError=False)
 
     monkeypatch.setattr(McpConnection, "call_tool", garbage)
     call_ = tool_call("run_query", title="T", sql="SELECT dport FROM flows")
     llm = ScriptedLLM([call_], [call_], [call_])
-    events = await collect(await make_agent(llm), "go")
+    events = await collect(await make_agent(llm), "go", scope=("flows",))
     assert ai_cell_run.GIVE_UP_MESSAGE in "".join(getattr(e, "text", "") for e in events)
     (trace,) = [e.trace for e in events if isinstance(e, TraceReady)]
     assert len(entries(trace, "query_error")) == 3

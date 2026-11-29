@@ -1,7 +1,15 @@
-"""The Semantic Layer: a hand-authored YAML file rendered into the system prompt."""
+"""The Semantic Layer: a hand-authored YAML file the LLM writes its queries against.
 
+It renders as two pieces, so that a table's own part can be sent apart from what every table shares: the shared part
+(`shared_part`), which is in the system prompt, and what adds tables to a conversation (`addition`): a section per table,
+then the metrics that can now be used, each metric naming the tables it reads. A table's `label` and `keywords` are in
+neither, so the LLM is never sent them: `matching` finds the tables a prompt's words call for."""
+
+import re
+import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 import yaml
 
@@ -13,8 +21,12 @@ if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
 
 SYSTEM_INSTRUCTIONS = """\
 You help analysts explore network telemetry (flow records, DNS response metadata and Diameter
-signaling) by writing SQL. You never see any data: only the Semantic Layer below and Query
+signaling) by writing SQL. You never see any data: only the Semantic Layer and Query
 Metadata (column names, types, row counts). Rules:
+- The Semantic Layer below holds only what every Telemetry table shares, with one line naming each
+  table. A table's own part (its columns, enums and the metrics that read it) arrives in a
+  `[Semantic Layer: <tables>]` message or from add_to_scope. A table must be in the conversation
+  before you query it: after add_to_scope, query the table in your next step, not alongside the call.
 - Use run_query to create a Result Table from a single SELECT. It returns only metadata.
 - To get just a count (how many rows match?) call run_count_query with a SELECT COUNT(...)
   query. It returns the number to you, with no Result Table, and you may state it, written
@@ -55,9 +67,10 @@ Metadata (column names, types, row counts). Rules:
   You cannot know them: do not guess, estimate or recall them. Point the user to the
   table or chart instead. Any IP address or large number in your reply that is not in the
   user's messages, the Semantic Layer or Query Metadata, or a run_count_query count is flagged to the user as unverified.
-- Some user messages are labelled. "[Markdown note] ..." is a note the user wrote in the notebook.
-  Other labelled messages report queries the user ran themselves, without you. Treat all of them
-  as the user's own words and work. You may state a row count, a count query's number and the
+- Some user messages are labelled. "[Semantic Layer: <tables>] ..." is sent by the notebook: the part
+  of the Semantic Layer for those tables. "[Markdown note] ..." is a note the user wrote in the
+  notebook. Other labelled messages report queries the user ran themselves, without you. Treat
+  notes and those reports as the user's own words and work. You may state a row count, a count query's number and the
   rows of a SHOW or DESCRIBE result that such a message gives you. You were never sent any other
   values from those queries, so do not state any.
 - Filter time ranges on the Time Key column (etime), never on stime.
@@ -76,10 +89,53 @@ Metadata (column names, types, row counts). Rules:
 """
 
 
+_NOT_IN_SECTION = ("label", "keywords", "summary")  # the first two are the page's alone; the summary is shared
+
+
+def _yaml(data: dict, **options) -> str:
+    return yaml.safe_dump(data, sort_keys=False, **options) if data else ""
+
+
+@dataclass(frozen=True)
+class Keyword:
+    """A word that calls for a table. `whole_word`: it matches only a whole word, not the start of a longer one."""
+
+    word: str
+    whole_word: bool = False
+
+    def in_text(self, text: str) -> bool:
+        """Whether `text` has this word at the start of a word (letters, digits and underscores), ignoring case."""
+        end = r"(?!\w)" if self.whole_word else ""
+        return re.search(rf"(?<!\w){re.escape(self.word)}{end}", text, re.IGNORECASE) is not None
+
+
+def _keywords(table: str, entries) -> tuple[Keyword, ...]:
+    """A table's `keywords:` (None or empty: it has none). ValueError if they are malformed."""
+    if entries and not isinstance(entries, list):
+        raise _bad_keywords(table)
+    return tuple(_keyword(table, entry) for entry in entries or ())
+
+
+def _keyword(table: str, entry) -> Keyword:
+    """A `keywords:` entry: a word, or {word: ..., whole_word: true}."""
+    spec = {"word": entry} if isinstance(entry, str) else entry
+    if isinstance(spec, dict) and set(spec) <= {"word", "whole_word"}:
+        word, whole_word = spec.get("word"), spec.get("whole_word", False)
+        if isinstance(word, str) and isinstance(whole_word, bool):
+            return Keyword(word, whole_word)
+    raise _bad_keywords(table)
+
+
+def _bad_keywords(table: str) -> ValueError:
+    return ValueError(f"Semantic Layer: keywords of table {table!r} must be a list of words or "
+                      "{word: ..., whole_word: true|false}")
+
+
 class SemanticLayer:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.data = yaml.safe_load(self.path.read_text())
+        self._keywords: dict[str, tuple[Keyword, ...]] = {}  # of each table, filled in by `_validate`
         self._validate()
 
     def time_key(self, table: str) -> str:
@@ -88,11 +144,13 @@ class SemanticLayer:
         return own or self.data.get("time_key") or ""
 
     def _validate(self) -> None:
-        """Refuse to start on a table without its Time Key column, on one column name with two formats, or on a
-        `restricted` that is not a boolean."""
+        """Refuse to start on a table without its Time Key column, on one column name with two formats, on a
+        `restricted` that is not a boolean, on malformed keywords, or on a metric that does not name the tables it
+        reads."""
         tables = self.data.get("tables") or {}
         seen: dict[str, tuple[str, tuple]] = {}
         for table, spec in tables.items():
+            self._keywords[table] = _keywords(table, (spec or {}).get("keywords"))
             cols = (spec or {}).get("columns") or {}
             key = self.time_key(table)
             if key and key not in cols:
@@ -108,10 +166,26 @@ class SemanticLayer:
                         f"tables {seen[name][0]!r} and {table!r}"
                     )
                 seen.setdefault(name, (table, fmt))
+        for name, spec in (self.data.get("metrics") or {}).items():
+            reads = (spec or {}).get("tables")
+            if not isinstance(reads, list) or not reads or not all(t in tables for t in reads):
+                raise ValueError(f"Semantic Layer: metric {name!r} must list the described tables it reads in `tables:`")
 
     def table_names(self) -> list[str]:
         """Names of the Telemetry Database tables described in the Semantic Layer's `tables:` map."""
         return list(self.data.get("tables") or {})
+
+    def label(self, table: str) -> str:
+        """What the page calls the table (its name if it has no label). Never sent to the LLM."""
+        return (self.data["tables"][table] or {}).get("label") or table
+
+    def keywords(self, table: str) -> tuple[Keyword, ...]:
+        """The words in a prompt that call for the table. Never sent to the LLM."""
+        return self._keywords[table]
+
+    def matching(self, text: str) -> tuple[str, ...]:
+        """The tables with a keyword in `text` (a prompt), in the order described."""
+        return tuple(t for t in self.table_names() if any(k.in_text(text) for k in self.keywords(t)))
 
     def restricted_columns(self) -> dict[str, tuple[str, ...]]:
         """Each Telemetry Database table described here, with its Restricted Columns, in the order described."""
@@ -146,9 +220,45 @@ class SemanticLayer:
                 out[c] = {"kind": "plain"}
         return out
 
-    def render(self) -> str:
-        return yaml.safe_dump(self.data, sort_keys=False)
+    def shared_part(self) -> str:
+        """What every table shares: dialect and Time Key rules, then functions, then one line per Telemetry table."""
+        tables = self.data.get("tables") or {}
+        shared = {k: v for k, v in self.data.items() if k not in ("tables", "metrics", "functions")}
+        if "functions" in self.data:
+            shared["functions"] = self.data["functions"]
+        summaries = {name: (spec or {}).get("summary", "") for name, spec in tables.items()}
+        # `width`: one line per table, however long its summary
+        return _yaml(shared) + (_yaml({"telemetry_tables": summaries}, width=sys.maxsize) if summaries else "")
+
+    def _table_section(self, table: str) -> str:
+        """One table's own part: its description, columns, enums and examples."""
+        spec = self.data["tables"][table] or {}
+        return _yaml({table: {k: v for k, v in spec.items() if k not in _NOT_IN_SECTION}})
+
+    def _metric_tables(self) -> dict[str, tuple[str, ...]]:
+        """Each metric, with the Telemetry tables it reads, in the order described."""
+        return {name: tuple(spec["tables"]) for name, spec in (self.data.get("metrics") or {}).items()}
+
+    def _metrics_section(self, names: Iterable[str]) -> str:
+        """The named metrics, in the order given ("" for none)."""
+        metrics = {n: {k: v for k, v in self.data["metrics"][n].items() if k != "tables"} for n in names}
+        return _yaml({"metrics": metrics}) if metrics else ""
+
+    def in_order(self, tables: Iterable[str]) -> tuple[str, ...]:
+        """Those of `tables` described here, each once, in the order described: how a typed Cell holds a scope."""
+        wanted = set(tables)
+        return tuple(t for t in self.table_names() if t in wanted)
+
+    def addition(self, new: Iterable[str], in_scope: Iterable[str]) -> str:
+        """What a conversation that has the tables `in_scope` is sent to add the tables `new` (none of them in scope
+        yet): each new table's section, then every metric whose tables are all in scope only now."""
+        added, before = self.in_order(new), set(in_scope)
+        after = before | set(added)
+        completed = [name for name, reads in self._metric_tables().items()
+                     if set(reads) <= after and not set(reads) <= before]
+        return "".join(self._table_section(t) for t in added) + self._metrics_section(completed)
 
     def system_prompt(self, result_tables: "list[Table] | None" = None) -> str:
-        """The system prompt, assembled by the AI Cell context module from these instructions, this layer and the tables."""
-        return SystemPrompt.build(SYSTEM_INSTRUCTIONS, self.render(), result_tables or []).render()
+        """The system prompt, assembled by the AI Cell context module from these instructions, the shared part of this
+        layer and the tables. No table's own part is in it, so it is the same whatever a Cell's scope (ADR 0007)."""
+        return SystemPrompt.build(SYSTEM_INSTRUCTIONS, self.shared_part(), result_tables or []).render()

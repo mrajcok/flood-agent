@@ -85,7 +85,8 @@ def client(web_client, agent):
 def run_ai_cell(client, agent, prompt: str) -> None:
     notebook = agent.notebooks.create_notebook()
     cell = add_ai_cell(agent, notebook, prompt=prompt)
-    run = client.post(f"/n/{notebook}/cells/{cell}/run", data={"prompt": prompt, "max_rows": "50"})
+    run = client.post(f"/n/{notebook}/cells/{cell}/run",
+                      data={"prompt": prompt, "max_rows": "50", "scope": "diameter"})
     assert run.status_code == 200, run.text
     client.get(f"/n/{notebook}/cells/{cell}/stream")
 
@@ -370,9 +371,11 @@ def test_a_query_cannot_take_the_name_of_a_table_being_deleted(client, agent, mo
 
 
 def reconfigured(build_agent, web_client, clock, path: Path, change):
-    """A client of the app restarted after `change` to the Semantic Layer's tables."""
+    """A client of the app restarted after `change` to the Semantic Layer's tables. A table that is dropped takes the
+    metrics that read it with it."""
     layer = yaml.safe_load(path.read_text())
     change(layer["tables"])
+    layer["metrics"] = {n: m for n, m in layer["metrics"].items() if set(m["tables"]) <= set(layer["tables"])}
     path.write_text(yaml.safe_dump(layer, sort_keys=False))
     return web_client(build_agent(ScriptedLLM(), clock=clock))
 

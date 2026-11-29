@@ -34,10 +34,10 @@ def test_a_table_shown_from_another_notebook_is_refreshed_there_and_the_creator_
         [TextChunk("There it is.")])
     agent = build_agent(llm, clock=clock)
     page = live_page(agent=agent)
-    run_in_new_notebook(page, "recent flows")
+    run_in_new_notebook(page, "recent flows", scope=("flows",))
     expect(page.locator(".reply", has_text="Here you go.")).to_be_visible()
     (table,) = agent.tables.names()
-    run_in_new_notebook(page, f"show {table}")
+    run_in_new_notebook(page, f"show {table}", scope=("flows",))
     expect(page.locator(".reply", has_text="There it is.")).to_be_visible()
     expect(page.locator(".display tbody tr")).to_have_count(2)
 

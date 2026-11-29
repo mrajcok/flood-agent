@@ -18,9 +18,9 @@ def two_tables(build_agent, web_client, *extra):
     clock = Clock()
     agent = build_agent(ScriptedLLM(*table_script("a"), *table_script("b"), *extra), clock=clock, result_ttl_ms=DAY)
     client = web_client(agent)
-    nb, c1, _ = ask(client, "first")
+    nb, c1, _ = ask(client, "first", scope="flows")
     clock.ms += 2000  # distinct creation times
-    _, c2, _ = ask(client, "second", nb)
+    _, c2, _ = ask(client, "second", nb, scope="flows")
     first, second = tables_in(client, nb)[:2]
     client.post(f"/api/results/{second}/settings", data={"name": "keeper"})
     return client, clock, nb, c1, c2, first, "keeper"
@@ -48,7 +48,7 @@ def test_a_kept_table_is_queryable_from_another_notebook(build_agent, web_client
         TextChunk("ok" if last_tool_result(msgs).get("success") else "failed")])
     seen["name"] = first
     client.post(f"/n/{nb}/delete", data={"tables": "keep"})
-    _, _, stream = ask(client, "from elsewhere")
+    _, _, stream = ask(client, "from elsewhere", scope="flows")
     assert "ok" in stream and "failed" not in stream
 
 

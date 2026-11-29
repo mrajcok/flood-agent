@@ -30,7 +30,7 @@ def top_ports_script():
 
 async def test_question_streams_text_and_yields_table_display_with_rows(make_agent):
     agent = await make_agent(top_ports_script())
-    events = await collect(agent, "top destination ports by bytes?")
+    events = await collect(agent, "top destination ports by bytes?", scope=("flows",))
 
     text = "".join(e.text for e in events if isinstance(e, TextDelta))
     assert text == "Here is the table of top ports."
@@ -47,7 +47,7 @@ async def test_question_streams_text_and_yields_table_display_with_rows(make_age
 
 async def test_run_query_returns_only_query_metadata(make_agent):
     llm = top_ports_script()
-    await collect(await make_agent(llm), "q")
+    await collect(await make_agent(llm), "q", scope=("flows",))
     meta = last_tool_result(llm.calls[1])
     assert set(meta) == {"success", "result_table", "columns", "row_count"}
     assert meta["success"] is True
@@ -60,7 +60,7 @@ async def test_result_table_lives_in_results_db_with_tool_chosen_name(make_agent
         [tool_call("run_query", sql=TOP_PORTS_SQL, title="evil_name; DROP TABLE flows")],
         [TextChunk("done")],
     )
-    await collect(await make_agent(llm), "q")
+    await collect(await make_agent(llm), "q", scope=("flows",))
     name = last_tool_result(llm.calls[1])["result_table"]
     assert re.fullmatch(r"rt_\d{8}_\d{6}(_\d+)?", name) and ";" not in name
 
@@ -71,18 +71,19 @@ async def test_result_table_lives_in_results_db_with_tool_chosen_name(make_agent
     assert tables == {"flows"}
 
 
-async def test_only_run_query_show_table_and_show_chart_are_llm_tools(make_agent):
+async def test_the_llm_tools_are_exactly_these(make_agent):
     llm = ScriptedLLM([TextChunk("hi")])
     await collect(await make_agent(llm), "hello")
-    assert sorted(llm.tools_seen_names) == ["describe_table", "run_count_query", "run_query", "show_chart", "show_table"]
+    assert sorted(llm.tools_seen_names) == ["add_to_scope", "describe_table", "run_count_query", "run_query", "show_chart", "show_table"]
 
 
-async def test_system_prompt_contains_semantic_layer_and_the_now_function(make_agent):
+async def test_the_system_prompt_holds_the_shared_part_of_the_semantic_layer_and_the_now_function(make_agent):
     llm = ScriptedLLM([TextChunk("hi")])
     await collect(await make_agent(llm), "hello")
     system = llm.calls[0][0]
     assert system["role"] == "system"
     assert "etime" in system["content"] and "now()" in system["content"]
+    assert "Destination port" not in system["content"]  # a table's columns are sent only once it is in scope
 
 
 async def test_no_telemetry_value_ever_reaches_the_llm(make_agent, telemetry_db):
@@ -104,7 +105,7 @@ async def test_no_telemetry_value_ever_reaches_the_llm(make_agent, telemetry_db)
     ]
     values = {v for v in all_telemetry_values(telemetry_db) if len(v) >= 4}
     for llm in scripts:
-        await collect(await make_agent(llm), "anything")
+        await collect(await make_agent(llm), "anything", scope=("flows",))
         # Everything the Agent put into the notebook (system prompt, tool
         # results) must be value-free. Assistant messages are the LLM's own words.
         for call in llm.calls:

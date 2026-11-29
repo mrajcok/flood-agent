@@ -62,6 +62,10 @@ _Avoid_: Timestamp (ambiguous between stime and etime)
 The curated description of the Telemetry Database — tables, columns, units, enums, example values, metrics and SQL dialect — that the LLM writes queries against.
 _Avoid_: Schema (too narrow), data dictionary
 
+**Semantic Layer scope**:
+The Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been sent: those in the scope of the AI Cells above it, those ticked for it, and those the LLM adds during the Run. It only grows down a Notebook. The parts every table shares (dialect, Time Key, functions) and a one-line description of every table are always sent; a metric is sent once every table it reads is in scope. A table out of scope cannot be queried by the LLM, and one the LLM adds can be queried only from its next step.
+_Avoid_: Semantic layer selection, schema filter
+
 **Result Table**:
 A table created from a single query (an AI Cell's LLM-written query, or a SQL Cell's), holding that query's output so it never has to be returned to the LLM. It belongs to the Cell and Run that made it, and any Notebook of its User can query it by name until it expires. It always has its generated name (`rt_<date>_<time>`); once the user renames it, it becomes a Saved Table.
 _Avoid_: Temp table, query result, output table, `rt_` table
@@ -109,7 +113,7 @@ A Cell holding a SELECT or WITH query the user wrote, or a SHOW or DESCRIBE TABL
 _Avoid_: Query cell, code cell
 
 **AI Cell**:
-A Cell with a prompt and its own model, Effort and row cap. Running it asks the LLM, which streams an answer, Displays and a Trace.
+A Cell with a prompt and its own model, Effort, row cap and Semantic Layer scope. Running it asks the LLM, which streams an answer, Displays and a Trace.
 _Avoid_: Prompt cell, chat cell
 
 **Run**:

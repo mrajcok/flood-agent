@@ -19,9 +19,9 @@ def two_notebooks(build_agent, web_client, monkeypatch):
         lambda msgs: [tool_call("show_table", result_table=last_tool_result(msgs)["result_table"])],
         [TextChunk("done")], show_named_table(), [TextChunk("there it is")])
     client = web_client(build_agent(llm, clock=clock, result_ttl_ms=DAY))
-    a, _, _ = ask(client, "recent flows")
+    a, _, _ = ask(client, "recent flows", scope="flows")
     table = re.search(r"/api/results/([a-z0-9_]+)/rows", client.get(f"/n/{a}").text).group(1)
-    b, _, _ = ask(client, f"show {table}")
+    b, _, _ = ask(client, f"show {table}", scope="flows")
     return client, clock, a, b, table
 
 

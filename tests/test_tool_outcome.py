@@ -6,11 +6,14 @@ import pytest
 
 from flood_agent.tool_outcome import (
     UNREADABLE,
+    AlreadyInScope,
     Counted,
     DisplayMade,
     Failed,
     ResultTableMade,
+    ScopeRequested,
     Stopped,
+    TableAdded,
     TableDescribed,
     decode,
     encode,
@@ -37,7 +40,7 @@ CASES = [
     (DisplayMade({"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", "data": {"name": "r1"}}}, note="cap"),
      '{"success": true, "display": {"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", '
      '"data": {"name": "r1"}}}, "note": "cap"}'),
-    (Failed("Only SELECT is allowed."), '{"success": false, "error": "Only SELECT is allowed."}'),
+    (Failed("Only SELECT is allowed."),'{"success": false, "error": "Only SELECT is allowed."}'),
     (Failed("Bad.", raw_error="no such column: secret_ip", executed_sql="CREATE TABLE x AS SELECT 10.1.2.3"),
      '{"success": false, "error": "Bad."}'),
     (Stopped("Stopped by the user.", raw_error="interrupted"),
@@ -45,7 +48,13 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("outcome, golden", CASES)
+ANSWERS = [  # the Agent's answers to add_to_scope: projected, never sent over the wire
+    (AlreadyInScope("flows"), '{"success": true, "note": "flows is already in scope; nothing was added."}'),
+    (TableAdded("flows", "[Semantic Layer: flows]\nflows:\n"), "[Semantic Layer: flows]\nflows:\n"),
+]
+
+
+@pytest.mark.parametrize("outcome, golden", CASES + ANSWERS)
 def test_projection_is_the_exact_string_the_llm_gets_today(outcome, golden):
     assert project(outcome) == golden
 
@@ -53,6 +62,10 @@ def test_projection_is_the_exact_string_the_llm_gets_today(outcome, golden):
 @pytest.mark.parametrize("outcome, golden", CASES)
 def test_encode_then_decode_keeps_everything_including_the_internal_part(outcome, golden):
     assert decode(encode(outcome)) == outcome
+
+
+def test_a_request_to_add_a_table_crosses_the_wire():
+    assert decode(encode(ScopeRequested("flows"))) == ScopeRequested("flows")
 
 
 def test_internal_part_survives_the_wire_but_not_any_projection():

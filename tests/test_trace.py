@@ -24,7 +24,7 @@ def chart_script():
 
 async def run(make_agent, llm, message="q", notebook=None):
     agent = await make_agent(llm)
-    events = await collect(agent, message, notebook)
+    events = await collect(agent, message, notebook, scope=("flows",))
     traces = [e for e in events if isinstance(e, TraceReady)]
     assert len(traces) == 1
     return agent, traces[0].trace
@@ -139,7 +139,7 @@ async def test_trace_never_reaches_the_llm(make_agent):
 
     follow = ScriptedLLM([TextChunk("fine")])
     agent.client_for = lambda model: follow
-    await collect(agent, "second", agent.notebooks.list_notebooks()[0]["id"])
+    await collect(agent, "second", agent.notebooks.list_notebooks()[0]["id"], scope=("flows",))
     sent = llm.all_sent_text() + follow.all_sent_text()
     for secret in [raw, executed, "executed_sql", "raw_error", "prompt_tokens", "duration_ms", "query_metadata"]:
         assert secret not in sent, secret
@@ -147,7 +147,7 @@ async def test_trace_never_reaches_the_llm(make_agent):
 
 def test_trace_is_collapsed_details_in_stream_and_after_restart(build_agent, web_client):
     client = web_client(build_agent(ScriptedLLM(*chart_script())))
-    nb, _, body = ask(client, "chart please")
+    nb, _, body = ask(client, "chart please", scope="flows")
     assert "event: live-step" in body  # while it runs, each LLM call shows live
     restarted = web_client(build_agent(ScriptedLLM()))
     page = restarted.get(f"/n/{nb}").text
@@ -162,7 +162,7 @@ def test_trace_content_is_html_escaped(build_agent, web_client):
     sql = "SELECT '<script>alert(1)</script>' AS x FROM flows"
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("<b>hi</b>")])
     client = web_client(build_agent(llm))
-    nb, _, body = ask(client, "q")
+    nb, _, body = ask(client, "q", scope="flows")
     page = client.get(f"/n/{nb}").text
     for text in (body, page):
         assert "<script>alert(1)</script>" not in text
@@ -193,7 +193,7 @@ def test_only_a_changed_result_tables_section_is_called_a_change_and_every_syste
     build_agent, web_client
 ):
     client = web_client(build_agent(ScriptedLLM(*chart_script())))
-    nb, _, _ = ask(client, "chart please")
+    nb, _, _ = ask(client, "chart please", scope="flows")
     page = client.get(f"/n/{nb}").text
     # run_query adds a Result Table, so the second step's prompt differs in that section only
     assert "System prompt changed" not in page
@@ -206,7 +206,7 @@ def test_an_unchanged_system_prompt_is_not_reported_as_changed(build_agent, web_
     client = web_client(
         build_agent(ScriptedLLM([tool_call("run_count_query", sql="SELECT COUNT(*) FROM flows", title="T")], [TextChunk("n")]))
     )
-    nb, _, _ = ask(client, "how many")
+    nb, _, _ = ask(client, "how many", scope="flows")
     page = client.get(f"/n/{nb}").text
     assert "changed" not in page.split('<details class="trace-part"')[1]
 

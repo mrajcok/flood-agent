@@ -58,7 +58,7 @@ async def test_a_run_records_what_ran_settings_status_answer_and_trace(make_agen
     assert any(isinstance(e, TraceReady) for e in events)
     r = run_of(agent, nb, 0)
     assert r["status"] == "ok" and r["prompt"] == "hi"
-    assert r["settings"] == {"model": "no-model", "effort": None, "max_rows": 77}
+    assert r["settings"] == {"model": "no-model", "effort": None, "max_rows": 77, "scope": []}
     assert r["started_at"] <= r["finished_at"]
     assert [m["content"] for m in r["messages"]] == ["hi", "Hello."]
     assert r["trace"]["entries"][0]["kind"] == "llm_step"
@@ -82,7 +82,7 @@ async def test_the_system_prompt_lists_tables_from_cells_above_and_the_cells_own
     )
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    a, b, c = (add_ai_cell(agent, nb, prompt=p) for p in "abc")
+    a, b, c = (add_ai_cell(agent, nb, prompt=p, scope=("flows",)) for p in "abc")
     for cell in (a, b, c):
         await run(agent, nb, cell)
 

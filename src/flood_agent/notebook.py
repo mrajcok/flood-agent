@@ -16,6 +16,7 @@ from flood_agent.ai_cell_run import AiCellRuns
 from flood_agent.catalog import Catalog, canonical
 from flood_agent.cell import (
     AiCell,
+    AiDraft,
     AiRunSettings,
     CannotRun,
     Cell,
@@ -36,7 +37,9 @@ from flood_agent.model_choices import ModelChoices
 from flood_agent.notebook_store import COUNT_KIND as COUNT_KIND  # re-exported: the web layer does not import storage
 from flood_agent.notebook_store import NotebookStore
 from flood_agent.queries import split_limit
+from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.sql_cell_run import SqlCellRuns
+from flood_agent.table_sources import fold
 
 
 class UnknownNotebook(KeyError):
@@ -63,11 +66,13 @@ TITLE_LENGTH = 60
 @dataclass(frozen=True)
 class PageCell:
     """A Cell as the page shows it. `run` is its latest Run's record (number, status, times, error, result, trace),
-    None if it has not run."""
+    None if it has not run. `inherited` is the Semantic Layer scope an AI Cell inherits: each table added above it,
+    with the run number of the Cell that added it (empty for other kinds)."""
 
     cell: Cell
     run: dict | None
     stale: bool
+    inherited: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -86,12 +91,13 @@ class NotebookPage:
 
 class Notebooks:
     def __init__(self, store: NotebookStore, tables: Catalog, sql_cells: SqlCellRuns, ai_cells: AiCellRuns,
-                 choices: ModelChoices):
+                 choices: ModelChoices, semantic_layer: SemanticLayer):
         self._store = store
         self._tables = tables
         self._sql_cells = sql_cells
         self._ai_cells = ai_cells
         self._choices = choices
+        self._semantic_layer = semantic_layer
         self._running: dict[str, str] = {}  # notebook id -> the Cell running in it now
 
     # --- Notebooks ----------------------------------------------------------------------------------------------
@@ -136,22 +142,29 @@ class Notebooks:
         """The Notebook as its page shows it: its title and its typed Cells in order, each with its latest Run and
         whether it is Stale."""
         cells = self._known_notebook(notebook_id)
-        return NotebookPage(notebook_id, self._store.title_of(notebook_id),
-                            tuple(PageCell(self._typed(c), c["run"], stale) for c, stale in _with_stale(cells)))
+        return NotebookPage(notebook_id, self._store.title_of(notebook_id), tuple(
+            PageCell(self._typed(c), c["run"], stale, _inherited(c, cells[:i]))
+            for i, (c, stale) in enumerate(_with_stale(cells))))
 
     def stale_ids(self, notebook_id: str) -> list[str]:
         """The ids of the Notebook's Stale Cells, in order: `notebook_page(...).stale_ids`, without typing the Cells."""
         return [c["id"] for c, stale in _with_stale(self._known_notebook(notebook_id)) if stale]
 
+    def inherited_scopes(self, notebook_id: str) -> dict[str, dict[str, int]]:
+        """Each AI Cell's inherited Semantic Layer scope: `PageCell.inherited`, without typing the Cells."""
+        cells = self._known_notebook(notebook_id)
+        return {c["id"]: _inherited(c, cells[:i]) for i, c in enumerate(cells) if c["kind"] == AI}
+
     def page_cell(self, notebook_id: str, cell_id: str) -> "PageCell":
-        """One Cell as the page shows it: typed, with its latest Run and whether it is Stale. Stale is worked out from
-        the Cell and the Cells above it only, and agrees with `notebook_page`."""
+        """One Cell as the page shows it: typed, with its latest Run, whether it is Stale and what it inherits. Those
+        two are worked out from the Cell and the Cells above it only, and agree with `notebook_page`."""
         cells = self._known_notebook(notebook_id)
         index = next((i for i, c in enumerate(cells) if c["id"] == cell_id), None)
         if index is None:
             raise UnknownCell(cell_id)
         row = cells[index]
-        return PageCell(self._typed(row), row["run"], ai_cell_context.is_stale(row, cells[:index]))
+        above = cells[:index]
+        return PageCell(self._typed(row), row["run"], ai_cell_context.is_stale(row, above), _inherited(row, above))
 
     def run_transcript(self, notebook_id: str, cell_id: str) -> list[dict]:
         """The transcript of the Cell's latest Run (its messages and Displays, in order); empty if it has not run."""
@@ -159,7 +172,17 @@ class Notebooks:
         return self._store.transcript(run["id"]) if run else []
 
     def _typed(self, row: dict) -> Cell:
-        return typed_cell(row, self._choices.default_model)
+        """The typed Cell for a stored row. An AI Cell's scopes are put in the Semantic Layer's order here, once, so
+        that nothing which reads a typed Cell has to."""
+        cell = typed_cell(row, self._choices.default_model)
+        if not isinstance(cell, AiCell):
+            return cell
+        draft = replace(cell.draft, settings=self._in_order(cell.draft.settings))
+        run = cell.run and replace(cell.run, settings=self._in_order(cell.run.settings))
+        return replace(cell, draft=draft, run=run)
+
+    def _in_order(self, settings: AiRunSettings) -> AiRunSettings:
+        return replace(settings, scope=self._semantic_layer.in_order(settings.scope))
 
     # --- Cells --------------------------------------------------------------------------------------------------
 
@@ -173,6 +196,7 @@ class Notebooks:
         end; returns its id. It starts with `draft` if given, else with the settings last Run for its kind: an AI
         Cell with that model and Effort if the model can still be used here (else the default model), a SQL Cell
         with that row cap and `sql` (Open as SQL Cell), whose final `LIMIT n`, if any, becomes the row cap instead.
+        An AI Cell not given a `draft` has the scope boxes ticked that its place calls for (see `auto_tick`).
         ValueError for an unknown kind or a Draft of another kind."""
         starting = self._starting_draft(kind, sql, draft)
         cells = self._known_notebook(notebook_id)
@@ -184,7 +208,10 @@ class Notebooks:
             after, before = None, cells[0]["id"] if cells else None
         else:
             after = None
-        return self._store.add_cell(notebook_id, kind, starting.stored(), after, before)
+        cell_id = self._store.add_cell(notebook_id, kind, starting.stored(), after, before)
+        if draft is None and isinstance(starting, AiDraft):
+            save_draft(self._store, cell_id, self._ticked(notebook_id, cell_id, starting))
+        return cell_id
 
     def _starting_draft(self, kind: str, sql: str, draft: Draft | None) -> Draft:
         """`draft` if it is of `kind`, else the Draft a new Cell of `kind` starts with. ValueError for an unknown
@@ -212,6 +239,28 @@ class Notebooks:
         ValueError if the Draft is not of the Cell's kind."""
         self._row(notebook_id, cell_id)
         save_draft(self._store, cell_id, draft)
+
+    def auto_tick(self, notebook_id: str, cell_id: str, prompt: str) -> None:
+        """For a prompt the user is editing: save it in the AI Cell's Draft, ticking the Semantic Layer scope boxes it
+        and the Cells above call for. Ticks are only added: for the tables with a keyword in the prompt and those
+        behind the live Result Tables of the Cells above, less the ones the Cell inherits (those are locked, and not
+        its own). None are added once the user has changed a box by hand. ValueError if it is not an AI Cell;
+        `NotebookBusy` while it runs."""
+        cell = self._typed(self._idle_cell(notebook_id, cell_id))
+        if not isinstance(cell, AiCell):
+            raise ValueError("only an AI Cell has a Semantic Layer scope")
+        save_draft(self._store, cell_id, self._ticked(notebook_id, cell_id, replace(cell.draft, prompt=prompt)))
+
+    def _ticked(self, notebook_id: str, cell_id: str, draft: AiDraft) -> AiDraft:
+        """`draft`, for the AI Cell `cell_id` where it is now, with the boxes `auto_tick` describes ticked too."""
+        if draft.scope_manual:
+            return draft
+        context = ai_cell_context.context_above(self._store.cells(notebook_id), cell_id)
+        sources = ai_cell_context.sources_above(context.above, self._tables.tables_of_run)
+        layer = self._semantic_layer
+        called_for = {*layer.matching(draft.prompt), *(t for t in layer.table_names() if fold(t) in sources)}
+        settings = replace(draft.settings, scope=(*draft.settings.scope, *(called_for - context.inherited.keys())))
+        return replace(draft, settings=self._in_order(settings))
 
     def copy_cell(self, notebook_id: str, cell_id: str) -> str:
         """Insert a copy of a Cell's Draft just below it and return its id. The copy has no Run."""
@@ -382,6 +431,10 @@ class Notebooks:
 def _with_stale(cells: list[dict]) -> list[tuple[dict, bool]]:
     """Each stored Cell with whether it is Stale, worked out from it and the Cells above it."""
     return [(c, ai_cell_context.is_stale(c, cells[:i])) for i, c in enumerate(cells)]
+
+
+def _inherited(cell: dict, above: list[dict]) -> dict[str, int]:
+    return ai_cell_context.inherited_scope(above) if cell["kind"] == AI else {}
 
 
 def _counts(tables: list) -> dict:

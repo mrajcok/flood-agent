@@ -17,7 +17,7 @@ async def run(make_agent, *calls, **agent_kwargs):
         [TextChunk("ok")],
     )
     agent = await make_agent(llm, **agent_kwargs)
-    events = await collect(agent, "go")
+    events = await collect(agent, "go", scope=("flows",))
     table = json.loads([m for m in llm.calls[1] if m["role"] == "tool"][-1]["content"])["result_table"]
     sent = [m["content"] for m in llm.calls[2] if m["role"] == "tool"][1:]
     return sent, events, table

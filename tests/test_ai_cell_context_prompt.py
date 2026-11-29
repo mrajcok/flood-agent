@@ -16,6 +16,7 @@ dialect: sqlite
 time_key: etime
 tables:
   flows:
+    summary: One Flow Record per row.
     columns:
       proto: {type: INTEGER, enum: {6: TCP}}
       etime: {type: INTEGER, unit: epoch ms UTC}
@@ -38,7 +39,7 @@ def _layer(tmp_path):
 
 
 def _prompt(layer, tables):
-    return SystemPrompt.build(SYSTEM_INSTRUCTIONS, layer.render(), tables)
+    return SystemPrompt.build(SYSTEM_INSTRUCTIONS, layer.shared_part(), tables)
 
 
 def test_the_rendered_prompt_is_byte_identical_to_before_with_no_tables_ai_cell_tables_and_sql_cell_tables(tmp_path):
@@ -61,7 +62,7 @@ def test_parsing_a_rendered_prompt_gives_back_its_sections(tmp_path):
         assert parsed == _prompt(layer, tables)
         assert parsed.render() == GOLDEN[key]
     assert parsed.instructions == SYSTEM_INSTRUCTIONS + "\n\n"
-    assert parsed.semantic_layer == "# Semantic Layer\n" + layer.render()
+    assert parsed.semantic_layer == "# Semantic Layer\n" + layer.shared_part()
     assert parsed.result_tables.startswith("# Result Tables\n")
 
 

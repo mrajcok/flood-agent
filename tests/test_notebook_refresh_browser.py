@@ -2,7 +2,7 @@
 
 from conftest import Clock, ScriptedLLM, tool_call
 from playwright.sync_api import expect
-from test_notebook_browser import open_new_notebook, run, write_prompt
+from test_notebook_browser import open_new_notebook, run, tick, write_prompt
 
 from flood_agent.llm import TextChunk
 
@@ -16,6 +16,7 @@ def test_an_ai_cells_count_display_refreshes_in_place_and_the_cell_keeps_its_run
     page = live_page(agent=build_agent(llm, clock=clock))
     cell = open_new_notebook(page)
     write_prompt(cell, "how many?")
+    tick(cell, "flows")
     run(cell)
     count = cell.locator(".count-display")
     expect(count.locator(".count-value")).to_have_text("2")

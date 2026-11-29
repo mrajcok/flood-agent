@@ -34,12 +34,12 @@ def test_earlier_runs_tables_are_listed_collapsed_and_clearing_them_spares_saved
         [tool_call("run_query", sql=SQL, title="Now")], [TextChunk("two")]))
     client = web_client(agent)
     nb, cell = new_notebook(client)
-    run_cell(client, nb, cell)
+    run_cell(client, nb, cell, scope=("flows",))
     assert "Tables from earlier runs" not in client.get(f"/n/{nb}/cells/{cell}").text
     first_run = latest_run(agent, nb, cell)["id"]
     rt, keep = agent.tables.tables_of_run(cell, first_run)
     agent.tables.update(keep.name, new_name="kept_ports")
-    run_cell(client, nb, cell)
+    run_cell(client, nb, cell, scope=("flows",))
     current = agent.tables.tables_of_run(cell, latest_run(agent, nb, cell)["id"])[0].name
 
     page = client.get(f"/n/{nb}/cells/{cell}").text

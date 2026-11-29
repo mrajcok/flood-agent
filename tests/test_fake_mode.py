@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    SHIPPED_SEMANTIC_LAYER,
     TEST_USERS,
     canned_params,
     collect,
+    failed_tool_calls,
     leakable_values,
     new_client,
     post_run,
@@ -31,6 +33,12 @@ from flood_agent.semantic_layer import SemanticLayer
 CANNED = load_canned_prompts()
 PICKER = picker_entries(CANNED)
 FAKE_CAP = 20_000  # above the chart cap (for the chart-over-row-cap prompt), yet small enough to trip fast
+
+
+@pytest.fixture
+def semantic_layer_path() -> Path:
+    """The shipped Semantic Layer: the Canned Prompts add its tables to their scope."""
+    return SHIPPED_SEMANTIC_LAYER
 
 
 def fake_client(canned=CANNED) -> FakeClient:
@@ -79,10 +87,7 @@ async def test_every_canned_prompt_produces_its_declared_outcome(canned, make_ag
     assert (totals["prompt_tokens"], totals["completion_tokens"]) == (0, 0)
     # an errored stream reports no usage, so its Trace honestly shows cost n/a
     assert totals["cost"] == (None if canned.expect.turn_error else 0)
-    failed = [
-        e for e in trace["entries"] if e["kind"] == "tool_call" and not json.loads(e["query_metadata"]).get("success")
-    ]
-    assert len(failed) == canned.expect.failed_tool_calls
+    assert len(failed_tool_calls(trace)) == canned.expect.failed_tool_calls
     text = text_of(events)
     assert canned.expect.notice in text
     assert any(isinstance(e, TurnError) for e in events) == canned.expect.turn_error
@@ -310,7 +315,7 @@ async def test_the_total_flow_count_prompt_uses_run_count_query_and_makes_no_res
 
     trace = next(e.trace for e in events if isinstance(e, TraceReady))
     calls = [e for e in trace["entries"] if e["kind"] == "tool_call"]
-    assert [c["name"] for c in calls] == ["run_count_query"]
+    assert [c["name"] for c in calls] == ["add_to_scope", "run_count_query"]
     assert not [e for e in trace["entries"] if e["kind"] == "result_table"]
     assert not [e for e in events if isinstance(e, DisplayEvent)]
 
@@ -342,7 +347,7 @@ async def test_a_failed_count_query_says_so_instead_of_stating_a_number(make_age
 def test_a_canned_prompt_returns_more_rows_than_fit_on_one_table_page():
     page_size = 20  # the Table Display's default page size
     canned = next(c for c in CANNED if c.id == "many-rows")
-    sql = canned.steps[0].tool_calls[0].args["sql"]
+    sql = next(c.args["sql"] for step in canned.steps for c in step.tool_calls if c.name == "run_query")
     assert int(re.search(r"LIMIT (\d+)", sql)[1]) > page_size
 
 
@@ -351,6 +356,7 @@ async def test_the_fake_count_reply_puts_thousands_commas_in_the_number():
     messages = [
         {"role": "system", "content": "s"},
         {"role": "user", "content": canned.prompt},
+        {"role": "assistant", "content": ""},  # the step that added flows to the scope
         {"role": "assistant", "content": "", "tool_calls": [
             {"id": "fake-0-0", "type": "function", "function": {"name": "run_count_query", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "fake-0-0", "content": json.dumps({"success": True, "count": 17392})},
@@ -380,7 +386,7 @@ async def test_with_the_lookup_table_present_the_turn_describes_it_joins_it_and_
 
     trace = next(e.trace for e in events if isinstance(e, TraceReady))
     tools = [e["name"] for e in trace["entries"] if e["kind"] == "tool_call"]
-    assert tools[:2] == ["describe_table", "run_query"]
+    assert tools[:3] == ["add_to_scope", "describe_table", "run_query"]
     assert [e.kind for e in events if isinstance(e, DisplayEvent)] == ["table"]
     assert not any(isinstance(e, TurnError) for e in events)
 

@@ -16,8 +16,8 @@ async def run(agent, nb, cell):
 async def two_ai_cells(make_agent, *steps):
     agent = await make_agent(ScriptedLLM(*steps))
     nb = agent.notebooks.create_notebook()
-    above = add_ai_cell(agent, nb, prompt="first")
-    below = add_ai_cell(agent, nb, prompt="second")
+    above = add_ai_cell(agent, nb, prompt="first", scope=("flows",))
+    below = add_ai_cell(agent, nb, prompt="second", scope=("flows",))
     await run(agent, nb, above)
     await run(agent, nb, below)
     return agent, nb, above, below
@@ -38,8 +38,8 @@ async def test_refreshing_or_renaming_a_table_above_never_makes_a_cell_stale(mak
     agent = await make_agent(ScriptedLLM(
         [tool_call("run_query", sql=SQL, title="Ports")], [TextChunk("A.")], [TextChunk("B.")]))
     nb = agent.notebooks.create_notebook()
-    above = add_ai_cell(agent, nb, prompt="first")
-    below = add_ai_cell(agent, nb, prompt="second")
+    above = add_ai_cell(agent, nb, prompt="first", scope=("flows",))
+    below = add_ai_cell(agent, nb, prompt="second", scope=("flows",))
     await run(agent, nb, above)
     await run(agent, nb, below)
     [table] = agent.tables.tables_of_run(above, latest_run(agent, nb, above)["id"])

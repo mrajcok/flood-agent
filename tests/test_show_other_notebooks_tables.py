@@ -17,9 +17,9 @@ def show_named_table():
 def two_notebooks(build_agent, web_client):
     """A creates a Result Table and shows it; B shows A's table. Returns (client, a, b, table, b's cell)."""
     client = web_client(build_agent(ScriptedLLM(*table_script(), show_named_table(), [TextChunk("there it is")])))
-    a, _, _ = ask(client, "top ports")
+    a, _, _ = ask(client, "top ports", scope="flows")
     table = re.search(r"/api/results/([a-z0-9_]+)/rows", client.get(f"/n/{a}").text).group(1)
-    b, b_cell, body = ask(client, f"show {table}")
+    b, b_cell, body = ask(client, f"show {table}", scope="flows")
     assert f"/api/results/{table}/rows" in body
     return client, a, b, table, b_cell
 

@@ -6,6 +6,9 @@ time_key_rule: >-
 time_key_example: etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'
 tables:
   flows:
+    label: IPFIX
+    keywords: [flow, netflow, ipfix]
+    summary: One Flow Record per row (NetFlow/IPFIX summary of traffic between two endpoints).
     description: >-
       One row per Flow Record (NetFlow/IPFIX summary of traffic between two endpoints).
       flows is IPv4-only: sip and dip are never IPv6 (dns_metadata can hold IPv6).
@@ -30,6 +33,9 @@ tables:
       bytes: {type: INTEGER, unit: bytes, description: Total bytes in the flow, example: 1500}
       pkts: {type: INTEGER, unit: packets, description: Total packets in the flow, example: 3}
   dns_metadata:
+    label: DNS metadata
+    keywords: [{word: dns, whole_word: true}, dns_metadata, nxdomain, servfail, resolver]
+    summary: One DNS Response Record per row (one resource record of a DNS response; responses only, no queries).
     description: >-
       One row per DNS Response Record: one resource record of a DNS response, repeating that
       response's header and question on every row. Responses only (no queries). A response with
@@ -101,6 +107,9 @@ tables:
         example: "192.0.2.1"
       etime: {type: INTEGER, unit: epoch ms UTC, description: Response capture time (the Time Key), example: 1767225601000}
   diameter:
+    label: Diameter
+    keywords: [diameter, imsi, msisdn, imei, subscriber, roam, {word: gx, whole_word: true}, {word: gy, whole_word: true}, {word: s6a, whole_word: true}]
+    summary: One Diameter Transaction Record per row (a Diameter signaling request, with its answer if one came).
     description: >-
       One row per Diameter Transaction Record: a request seen at the home network's DRA/DEA, with its
       answer if one came. A timeout has null answer columns. A retransmitted request is its own row,
@@ -229,21 +238,27 @@ functions:
     example: "REVERSE(LOWER(question))"
 metrics:
   bits_per_second:
+    tables: [flows]
     description: Throughput in bits/sec over a window; bytes are totals per flow.
     sql: SUM(bytes) * 8.0 / <window_seconds>
   packets_per_second:
+    tables: [flows]
     description: Packet rate over a window.
     sql: SUM(pkts) / <window_seconds>
   top_talkers:
+    tables: [flows]
     description: Top talkers - sources (or destinations) ranked by total bytes.
     sql: SELECT sip, SUM(bytes) AS total_bytes FROM flows WHERE etime >= <start> AND etime < <end> GROUP BY sip ORDER BY total_bytes DESC LIMIT 10
   top_names:
+    tables: [dns_metadata]
     description: The DNS names queried most, grouped case-insensitively.
     sql: SELECT LOWER(question) AS name, COUNT(*) AS n FROM dns_metadata WHERE etime >= <start> AND etime < <end> GROUP BY LOWER(question) ORDER BY n DESC LIMIT 10
   per_minute_series:
+    tables: [flows]
     description: Time series bucketed per minute on the Time Key.
     sql: SELECT (etime / 60000) * 60000 AS minute, SUM(bytes) AS bytes FROM flows WHERE etime >= <start> AND etime < <end> GROUP BY minute ORDER BY minute
   failure_rate:
+    tables: [diameter]
     description: >-
       Share of Diameter Transaction Records per command that failed: neither result_code nor
       experimental_result_code is 2001, so timeouts count as failures.
@@ -252,11 +267,13 @@ metrics:
       THEN 0.0 ELSE 1.0 END) AS failure_rate FROM diameter
       WHERE etime >= <start> AND etime < <end> GROUP BY command_code
   timeouts_per_minute:
+    tables: [diameter]
     description: Diameter requests that got no answer, bucketed per minute on the Time Key.
     sql: >-
       SELECT (etime / 60000) * 60000 AS minute, COUNT(*) AS timeouts FROM diameter
       WHERE etime >= <start> AND etime < <end> AND status = 'Timeout' GROUP BY minute ORDER BY minute
   flows_dns_join:
+    tables: [flows, dns_metadata]
     description: >-
       Join Flow Records to DNS Response Records (each DNS response that belongs to a flow). Equal
       sip, dip, sport, dport and proto, each side's etime bounded separately, and the response's
@@ -270,6 +287,7 @@ metrics:
       AND d.etime BETWEEN f.stime AND f.etime
       GROUP BY d.question, d.qtype ORDER BY total_bytes DESC LIMIT 10
   flows_subscriber_join:
+    tables: [flows, diameter]
     description: >-
       Which Subscriber held a flow's client IP when the flow ended: one row per flow and matching Gx
       session, so wrap it to filter or group (e.g. by imsi). A session spans its INITIAL's stime to its

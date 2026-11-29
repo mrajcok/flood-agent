@@ -13,10 +13,10 @@ import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterator, NamedTuple
+from typing import Callable, Collection, Iterator, NamedTuple
 
 from flood_agent import table_names
-from flood_agent.table_sources import Recorded, sources_of
+from flood_agent.table_sources import Recorded, fold, sources_of, telemetry_reads
 
 
 def _rename_table(results_db: Path, old: str, new: str) -> None:
@@ -472,6 +472,28 @@ def _failure(e: sqlite3.Error, timed_out: bool, timeout_s: float, stop: threadin
     return {"success": False, "error": error, "raw_error": str(e), **extra}
 
 
+_OUT_OF_SCOPE = "{table} is not in scope; call add_to_scope first"
+_ADDED_THIS_STEP = ("{table} was added to scope in this step: read what add_to_scope returned, then run the query "
+                    "in your next step")
+
+
+def _scope_refusal(
+    con: sqlite3.Connection, query: str, allowed_tables: set[str] | None, scope: Collection[str],
+    adding: Collection[str],
+) -> dict | None:
+    """The failed-query result for a `query` that reads a Telemetry table outside `scope`, one line naming each, else
+    None. A table among `adding`, on its way into the scope, gets a line saying to try again later rather than to add
+    it. It holds table names only. Leaves `con` under the query authorizer."""
+    read = telemetry_reads(con, query, _authorizer(allowed_tables))
+    con.set_authorizer(_authorizer(allowed_tables))
+    outside = sorted(read - {fold(table) for table in scope})
+    if not outside:
+        return None
+    coming = {fold(table) for table in adding}
+    error = "\n".join((_ADDED_THIS_STEP if table in coming else _OUT_OF_SCOPE).format(table=table) for table in outside)
+    return {"success": False, "error": error, "raw_error": error}
+
+
 def _run_query(
     telemetry_db: Path,
     results_db: Path,
@@ -483,6 +505,8 @@ def _run_query(
     allowed_tables: set[str] | None = None,
     title: str = "",
     stop: threading.Event | None = None,
+    scope: Collection[str] | None = None,
+    adding: Collection[str] = (),
 ) -> dict:
     try:
         select = _for_sqlite(validate_select(sql))
@@ -502,6 +526,8 @@ def _run_query(
                 con.set_authorizer(_authorizer(allowed_tables))
                 name = _free_name(con, held)
                 executed = f"CREATE TABLE results.{name} AS {query}"
+                if scope is not None and (refusal := _scope_refusal(con, query, allowed_tables, scope, adding)):
+                    return refusal
                 con.execute(executed)
             except sqlite3.Error as e:
                 return _failure(e, timed_out(), timeout_s, stop, executed_sql=executed)
@@ -570,6 +596,8 @@ def _run_count_query(
     timeout_s: float,
     allowed_tables: set[str] | None = None,
     stop: threading.Event | None = None,
+    scope: Collection[str] | None = None,
+    adding: Collection[str] = (),
 ) -> dict:
     try:
         select = validate_select(sql)
@@ -580,9 +608,12 @@ def _run_count_query(
         return {"success": False, "error": str(e)}
     con = _open_connection(telemetry_db, results_db, allowed_tables)
     try:
+        query = f"SELECT * FROM (\n{select}\n) LIMIT 2"
         with _deadline(con, timeout_s, stop) as timed_out:
             try:
-                rows = con.execute(f"SELECT * FROM (\n{select}\n) LIMIT 2").fetchall()
+                if scope is not None and (refusal := _scope_refusal(con, query, allowed_tables, scope, adding)):
+                    return refusal
+                rows = con.execute(query).fetchall()
             except sqlite3.Error as e:
                 return _failure(e, timed_out(), timeout_s, stop)
     finally:
@@ -759,7 +790,8 @@ class QueryRunner:
         self._telemetry_db, self._results_db = telemetry_db, results_db
         self._timeout_s, self._readable, self._recorded, self._held = timeout_s, readable, recorded, held
 
-    def run(self, sql: str, max_rows: int, title: str = "", stop: threading.Event | None = None) -> dict:
+    def run(self, sql: str, max_rows: int, title: str = "", stop: threading.Event | None = None,
+            scope: Collection[str] | None = None, adding: Collection[str] = ()) -> dict:
         """Run the SQL as CTAS into a new Result Table. Returns Query Metadata, and under `sources` the Telemetry
         Database tables its rows came from (`table_sources.Sources`, established while no table it read could be
         replaced), for the Table Catalog and never the LLM.
@@ -769,19 +801,27 @@ class QueryRunner:
 
         On failure the dict has a sanitised `error` (safe for the LLM) and, for SQLite errors,
         a `raw_error` that the caller must keep for the Trace and strip before the LLM.
-        Setting `stop` aborts the query; the failure then has `stopped` set."""
+        Setting `stop` aborts the query; the failure then has `stopped` set.
+
+        `scope`, when given, holds the only Telemetry Database tables the query may read (an LLM's Semantic Layer
+        scope): one that reads any other fails, naming it, and makes no table. A table in the results database may be
+        read whatever it was made from. `adding` names tables outside `scope` that are on their way into it: for those
+        the failure says to query them later."""
         readable = self._readable()  # outside: a failure to read the set is not a query failure
         with _database_errors():
             return _run_query(self._telemetry_db, self._results_db, sql, self._timeout_s, max_rows, self._recorded,
-                              self._held, readable, title, stop)
+                              self._held, readable, title, stop, scope, adding)
 
-    def count(self, sql: str, stop: threading.Event | None = None) -> dict:
+    def count(self, sql: str, stop: threading.Event | None = None, scope: Collection[str] | None = None,
+              adding: Collection[str] = ()) -> dict:
         """Run a `SELECT COUNT(...) FROM ...` and return the number itself (no Result Table). The one
         place a telemetry-derived value reaches the LLM, so the select list must be a bare COUNT and
-        the result one non-negative integer. Failures carry `raw_error` like `run`."""
+        the result one non-negative integer. Failures carry `raw_error` like `run`, and `scope` and `adding` mean what
+        they do there."""
         readable = self._readable()
         with _database_errors():
-            return _run_count_query(self._telemetry_db, self._results_db, sql, self._timeout_s, readable, stop)
+            return _run_count_query(self._telemetry_db, self._results_db, sql, self._timeout_s, readable, stop,
+                                    scope, adding)
 
     def explain(self, sql: str) -> list[dict]:
         """The Query Plan of a single read-only SELECT, as steps of {depth, detail} in plan order. No rows are

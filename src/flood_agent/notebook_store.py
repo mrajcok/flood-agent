@@ -12,7 +12,7 @@ import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Callable, Literal, get_args
+from typing import Any, Callable, Literal, Sequence, get_args
 
 from flood_agent.cell_kinds import AI, MARKDOWN
 
@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS runs (
   context_tokens INTEGER,
   trace BLOB,
   result TEXT,
-  error TEXT
+  error TEXT,
+  added_tables TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS run_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -271,6 +272,7 @@ class NotebookStore:
             "settings": json.loads(run["settings"]), "context_fingerprint": run["context_fingerprint"],
             "number": run["number"], "started_at": run["started_at"], "finished_at": run["finished_at"],
             "context_tokens": run["context_tokens"], "messages": messages,
+            "added_tables": json.loads(run["added_tables"]),
             "error": run["error"], "result": json.loads(run["result"]) if run["result"] else None,
             "trace": json.loads(run["trace"]) if run["trace"] else None,
         }
@@ -332,16 +334,40 @@ class NotebookStore:
             row = con.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
         return row[0] if row else None
 
-    def add_message(self, run_id: str, message: dict) -> int:
+    def add_message(self, run_id: str, message: dict, adds: Sequence[str] = ()) -> int:
+        """Append a message to a Run. `adds`: the Telemetry tables this message brings into the conversation (a
+        Semantic Layer addition), appended to the Run's `added_tables` in the same transaction, so that what Cells
+        below inherit cannot disagree with the history they are sent."""
         with closing(self._connect()) as con, con:
+            if adds:
+                self._record_added(con, run_id, adds)
             return con.execute("INSERT INTO run_messages(run_id, body) VALUES (?,?)",
                                (run_id, json.dumps(message))).lastrowid or 0
 
-    def add_step(self, run_id: str, items: list[tuple[dict, list[tuple]]]) -> tuple[list[int], list[list[int]]]:
-        """Persist one LLM step atomically (messages and Displays together)."""
+    @staticmethod
+    def _record_added(con: sqlite3.Connection, run_id: str, tables: Sequence[str]) -> None:
+        (added,) = con.execute("SELECT added_tables FROM runs WHERE id=?", (run_id,)).fetchone()
+        con.execute("UPDATE runs SET added_tables=? WHERE id=?", (json.dumps([*json.loads(added), *tables]), run_id))
+
+    def add_step(
+        self, run_id: str, items: list[tuple[dict, list[tuple]]], adds: Sequence[str] = (),
+        settings: dict | None = None, draft: dict | None = None,
+    ) -> tuple[list[int], list[list[int]]]:
+        """Persist one LLM step atomically (messages and Displays together).
+
+        `adds`: the Telemetry tables the step's results bring into the conversation (add_to_scope), appended to the
+        Run's `added_tables`. `settings` and `draft`, when given, replace the settings the Run recorded and its Cell's
+        Draft, in the same transaction."""
         ids: list[int] = []
         display_ids: list[list[int]] = []
         with closing(self._connect()) as con, con:
+            if adds:
+                self._record_added(con, run_id, adds)
+            if settings is not None:
+                con.execute("UPDATE runs SET settings=? WHERE id=?", (json.dumps(settings), run_id))
+            if draft is not None:
+                con.execute("UPDATE cells SET draft=? WHERE id=(SELECT cell_id FROM runs WHERE id=?)",
+                            (json.dumps(draft), run_id))
             for message, displays in items:
                 mid = con.execute("INSERT INTO run_messages(run_id, body) VALUES (?,?)",
                                   (run_id, json.dumps(message))).lastrowid or 0

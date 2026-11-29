@@ -167,7 +167,8 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
 - `notebook.py` - the Notebook module (a User's `notebooks`): Notebook and Cell lifecycle; `run_cell(notebook_id, cell_id)` yields `TextDelta`, `DisplayEvent`, `TurnEnd`.
 - `llm.py` - `LLMClient` protocol and the OpenRouter implementation.
 - `fake_llm.py` + `canned_prompts.yaml` - the Fake Mode `LLMClient` and its Canned Prompts.
-- `mcp_server.py` - stdio MCP server; the only LLM tools are `run_query`, `run_count_query`, `show_table` and `show_chart`.
+- `mcp_server.py` - stdio MCP server; the only LLM tools are `run_query`, `run_count_query`, `describe_table`, `add_to_scope`,
+  `show_table` and `show_chart`.
 - `queries.py` - the query runner (`QueryRunner`): read-only Telemetry Database access, CTAS into the results DB,
   internal row access.
 - `web.py` + `templates/` - FastAPI, Jinja, htmx (SSE), Alpine table and chart components.
@@ -176,7 +177,14 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
 - `table_sources.py` - which Telemetry tables a query's rows came from, which decides whether its table is restricted.
 - `downloads.py` - a table's PSV download: the modes it may be had in (plain, encrypted) and the file.
 - `public_keys.py` - a User's one Public Key: what an upload may be, and where it is kept.
-- `semantic_layer.yaml` - hand-authored Semantic Layer rendered into the system prompt.
+- `semantic_layer.yaml` - hand-authored Semantic Layer. The system prompt carries what every table shares (with
+  each table's one-line `summary`); a table's section, and each metric once all the `tables` it lists are in scope, are
+  sent as a message when an AI Cell adds the table to its Semantic Layer scope (the boxes below its prompt), or as
+  the result of the LLM's `add_to_scope` call, which ticks the box. A query of the LLM's that reads a Telemetry table
+  outside the scope as it was when that LLM step started is refused, so an added table is queried from the next step.
+  A table's `label` and `keywords` are never sent to the LLM. A box is also ticked for you when the prompt has one of
+  the table's keywords at the start of a word, or when a Result Table above came from the table, until you tick or
+  untick a box by hand; the eval ticks its Cells from the question's keywords.
 
 ## Eval set and runner (on demand, not CI)
 

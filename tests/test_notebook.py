@@ -4,8 +4,10 @@ and a real Table Catalog (no HTTP client, no MCP server)."""
 import asyncio
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 
 import pytest
+from conftest import SHIPPED_SEMANTIC_LAYER
 
 from flood_agent import ai_cell_context
 from flood_agent.catalog import CellRun
@@ -216,8 +218,9 @@ def test_a_new_ai_cell_starts_with_the_settings_last_run(notebook_parts):
     first = nbs.add_cell(nb, AI)
     model = nbs.cell(nb, first).draft.settings.model  # the configured model, with an API key
     assert model != NO_MODEL
-    finish(parts, first, "q", {"model": model, "effort": "low", "max_rows": 77})
-    assert nbs.cell(nb, nbs.add_cell(nb, AI)).draft == AiDraft("", AiRunSettings(model, "low", 77))
+    finish(parts, first, "q", {"model": model, "effort": "low", "max_rows": 77, "scope": ["flows"]})
+    other = nbs.create_notebook()  # nothing above to inherit, and the scope last Run is not carried over
+    assert nbs.cell(other, nbs.add_cell(other, AI)).draft == AiDraft("", AiRunSettings(model, "low", 77))
 
 
 def test_without_an_api_key_new_cells_and_old_cells_with_no_model_are_no_model(notebook_parts):
@@ -297,12 +300,12 @@ def test_renaming_trims_to_60_characters_and_refuses_a_blank_title(notebook_part
     assert parts.store.title_of(nb) == "x" * 60
 
 
-def result_table(parts, owner: CellRun, name: str) -> None:
-    """A Result Table `name`, with a row, made by `owner`."""
+def result_table(parts, owner: CellRun, name: str, sources: frozenset[str] | None = None) -> None:
+    """A Result Table `name`, with a row, made by `owner` from these Telemetry tables (None: not known)."""
     with closing(sqlite3.connect(parts.results_db)) as con, con:
         con.execute(f"CREATE TABLE {name} (x INTEGER)")
         con.execute(f"INSERT INTO {name} VALUES (1)")
-    parts.tables.register_for(owner, name)
+    parts.tables.register_for(owner, name, sources=sources)
 
 
 def cell_with_tables(parts, nb, tag: str = "") -> str:
@@ -508,3 +511,105 @@ def test_a_run_transcript_is_the_latest_runs_messages_and_displays(notebook_part
     assert [i["type"] for i in transcript] == ["message", "display", "display"]
     assert transcript[0]["message"]["content"] == "The answer."
     assert [i["result_table"] for i in transcript[1:]] == ["rt_a", "rt_b"]
+
+
+# --- the Semantic Layer scope boxes that tick themselves ---------------------------------------------------------
+
+three_tables = pytest.mark.parametrize("semantic_layer_path", [SHIPPED_SEMANTIC_LAYER], ids=["shipped"])
+"""The shipped Semantic Layer: flows, dns_metadata and diameter, each with its keywords."""
+
+
+def scope_of(parts, nb, cell) -> tuple[str, ...]:
+    return parts.notebooks.cell(nb, cell).draft.settings.scope
+
+
+def ran_adding(parts, cell, *tables: str) -> None:
+    """Record a finished Run of an AI Cell that added these tables to the conversation."""
+    run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10})
+    parts.store.add_message(run_id, {"role": "user", "content": "their part of the Semantic Layer"}, tables)
+
+
+def sql_cell_made_from(parts, nb, table: str) -> str:
+    """A SQL Cell at the end whose Run made a Result Table from this Telemetry table."""
+    cell = sql_cell(parts, nb)
+    result_table(parts, CellRun(cell, finish(parts, cell, "q", {"max_rows": 10, "command": ""})), "rt_made",
+                 frozenset({table}))
+    return cell
+
+
+@three_tables
+def test_an_edited_prompt_is_saved_and_only_adds_ticks_for_the_tables_it_calls_for(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cell = nbs.add_cell(nb, AI, draft=AiDraft("", AiRunSettings(NO_MODEL, None, 10)))
+
+    nbs.auto_tick(nb, cell, "subscriber netflow")
+    assert nbs.cell(nb, cell).draft == AiDraft(
+        "subscriber netflow", AiRunSettings(NO_MODEL, None, 10, ("flows", "diameter")))
+    nbs.auto_tick(nb, cell, "dns answers")
+    assert scope_of(parts, nb, cell) == ("flows", "dns_metadata", "diameter")
+
+
+@three_tables
+def test_no_ticks_are_added_once_a_box_was_changed_by_hand(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    sql_cell_made_from(parts, nb, "dns_metadata")
+    by_hand = AiDraft("", AiRunSettings(NO_MODEL, None, 10, ("diameter",)), scope_manual=True)
+    cell = nbs.add_cell(nb, AI, draft=by_hand)
+
+    nbs.auto_tick(nb, cell, "flows and dns")
+
+    assert nbs.cell(nb, cell).draft == replace(by_hand, prompt="flows and dns")
+
+
+@three_tables
+def test_what_a_cell_inherits_is_not_ticked_as_its_own(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    ran_adding(parts, nbs.add_cell(nb, AI), "diameter")
+    sql_cell_made_from(parts, nb, "diameter")
+
+    below = nbs.add_cell(nb, AI)
+    assert scope_of(parts, nb, below) == ()
+    nbs.auto_tick(nb, below, "flows by imsi")
+    assert scope_of(parts, nb, below) == ("flows",)
+
+
+@three_tables
+def test_the_sources_of_the_live_result_tables_above_are_ticked_when_a_cell_is_created_and_edited(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    top = nbs.add_cell(nb, AI)
+    sql = sql_cell_made_from(parts, nb, "diameter")
+
+    below = nbs.add_cell(nb, AI)
+    assert scope_of(parts, nb, below) == ("diameter",)
+    nbs.save_draft(nb, below, AiDraft("", AiRunSettings(NO_MODEL, None, 10)))
+    nbs.auto_tick(nb, below, "chart that per minute")
+    assert scope_of(parts, nb, below) == ("diameter",)
+    nbs.auto_tick(nb, top, "chart that per minute")  # the table is not above it
+    assert scope_of(parts, nb, top) == ()
+
+    nbs.delete_cell(nb, sql, "delete_rt")  # a deleted table calls for nothing
+    assert scope_of(parts, nb, nbs.add_cell(nb, AI)) == ()
+
+
+@three_tables
+def test_a_cell_gains_no_ticks_from_a_page_read_or_a_move_only_from_an_edit(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cell = nbs.add_cell(nb, AI)
+    sql = sql_cell_made_from(parts, nb, "diameter")
+
+    nbs.move_cell(nb, sql, "up")
+    nbs.notebook_page(nb)
+    nbs.page_cell(nb, cell)
+    assert scope_of(parts, nb, cell) == ()
+    nbs.auto_tick(nb, cell, "")
+    assert scope_of(parts, nb, cell) == ("diameter",)

@@ -1,4 +1,5 @@
-"""The AI Cell context: what an AI Cell is sent from the Cells above it, and which AI Cells are Stale.
+"""The AI Cell context: what an AI Cell is sent from the Cells above it, the Semantic Layer scope it inherits from
+them, and which AI Cells are Stale.
 
 Pure over cell data (the dicts `NotebookStore.cells` returns, in order, each with its Draft and latest Run): no
 store, no LLM. Messages are built from what each Cell ran, never from Drafts (ADR 0007); a SQL Cell's message is
@@ -12,7 +13,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from flood_agent import table_names
 from flood_agent.cell_kinds import AI, MARKDOWN
@@ -24,6 +25,7 @@ if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
 MARKDOWN_NOTE_LABEL = "[Markdown note]"  # prefixes a ticked Markdown Cell's text
 SQL_CELL_LABEL = "[SQL Cell, run by the user]"  # prefixes a SQL Cell's stored message
 SHOW_CELL_LABEL = "[SHOW Cell, run by the user]"  # prefixes a SHOW Cell's stored message
+SEMANTIC_LAYER_LABEL = "[Semantic Layer: {}]"  # prefixes a Semantic Layer addition, naming the tables it adds
 STOPPED_NOTE = "*Stopped by user.*"  # appended to an answer streamed before the user stopped the Run
 STOPPED_BELOW = "(stopped by the user)"  # how AI Cells below are sent a stopped Run, of either Cell kind
 
@@ -33,6 +35,7 @@ class AICellContext:
     messages: list[dict]  # from the Cells above, in order
     above: list[tuple[str, str]]  # (cell id, run id) of each AI Cell above that has run
     fingerprint: str  # of `messages`; stored with the Run to detect Stale
+    inherited: dict[str, int]  # the Semantic Layer scope inherited from above (see `inherited_scope`)
 
 
 def fingerprint(messages: list[dict]) -> str:
@@ -43,9 +46,8 @@ def context_above(cells: list[dict], cell_id: str) -> AICellContext:
     """What the AI Cell `cell_id` is sent from the Cells above it."""
     messages: list[dict] = []
     above: list[tuple[str, str]] = []
+    cells = cells[: next((i for i, c in enumerate(cells) if c["id"] == cell_id), len(cells))]
     for other in cells:
-        if other["id"] == cell_id:
-            break
         if other["kind"] == MARKDOWN:
             text = other["draft"].get("text", "").strip()
             if other["draft"].get("send_to_ai") and (text or other["draft"].get("displays")):
@@ -53,7 +55,31 @@ def context_above(cells: list[dict], cell_id: str) -> AICellContext:
         elif other["run"]:
             messages += what_ran(other["run"])
             above.append((other["id"], other["run"]["id"]))
-    return AICellContext(messages, above, fingerprint(messages))
+    return AICellContext(messages, above, fingerprint(messages), inherited_scope(cells))
+
+
+def inherited_scope(above: list[dict]) -> dict[str, int]:
+    """The Semantic Layer scope a Cell inherits from the Cells `above` it: each table that the current Run of one of
+    those AI Cells added, with the run number of the first (topmost) Cell that did. Drafts add nothing."""
+    inherited: dict[str, int] = {}
+    for cell in above:
+        if cell["kind"] == AI and cell["run"]:
+            for table in cell["run"]["added_tables"]:
+                inherited.setdefault(table, cell["run"]["number"])
+    return inherited
+
+
+def semantic_layer_note(tables: Sequence[str], addition: str) -> str:
+    """The user message that adds `tables` to the conversation: a label naming them, then their part of the Semantic
+    Layer (`SemanticLayer.addition`). It is saved with the Run that adds them, so a later edit to the Semantic Layer
+    changes no history."""
+    return f"{SEMANTIC_LAYER_LABEL.format(', '.join(tables))}\n{addition}"
+
+
+def sources_above(above: list[tuple[str, str]], tables_of_run: "Callable[[str, str], list[Table]]") -> set[str]:
+    """The Telemetry tables (folded names) behind the live Result Tables of the Cells above (their current Runs,
+    `above`). A table whose sources are not known adds none."""
+    return {source for c, r in above for t in tables_of_run(c, r) for source in t.sources or ()}
 
 
 def listed_result_tables(

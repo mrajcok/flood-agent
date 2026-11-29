@@ -19,14 +19,14 @@ def ai_count_cell(build_agent, web_client, monkeypatch):
     agent = build_agent(llm, clock=clock)
     client = web_client(agent)
     nb, cell = new_notebook(client)
-    _, _, page = run_cell(client, nb, cell)
+    _, _, page = run_cell(client, nb, cell, scope=("flows",))
     return client, agent, clock, nb, cell, page
 
 
 def test_an_ai_cells_count_display_refreshes_without_a_run_or_staleness(build_agent, web_client, monkeypatch):
     client, agent, clock, nb, cell, page = ai_count_cell(build_agent, web_client, monkeypatch)
     display_id = int(re.search(r'data-display-id="(\d+)"', page).group(1))
-    below = add_ai_cell(agent, nb, prompt="and then?")
+    below = add_ai_cell(agent, nb, prompt="and then?", scope=("flows",))
     before = latest_run(agent, nb, cell)
 
     monkeypatch.setenv("FIXED_NOW_MS", "1700000003600")
@@ -48,8 +48,8 @@ def test_refreshing_an_ai_cells_table_does_not_make_a_cell_below_stale_or_change
     agent = build_agent(llm)
     client = web_client(agent)
     nb, cell = new_notebook(client)
-    run_cell(client, nb, cell)
-    second = add_ai_cell(agent, nb, prompt="then")
+    run_cell(client, nb, cell, scope=("flows",))
+    second = add_ai_cell(agent, nb, prompt="then", scope=("flows",))
     run_cell(client, nb, second, prompt="then")
     run = latest_run(agent, nb, cell)
     [table] = agent.tables.tables_of_cell(cell)
@@ -101,7 +101,7 @@ def test_the_earlier_tables_list_uses_the_generic_table_urls(build_agent, web_cl
     agent = build_agent(llm)
     client = web_client(agent)
     nb, cell = new_notebook(client)
-    run_cell(client, nb, cell)
+    run_cell(client, nb, cell, scope=("flows",))
     [table] = agent.tables.tables_of_cell(cell)
-    _, _, page = run_cell(client, nb, cell)
+    _, _, page = run_cell(client, nb, cell, scope=("flows",))
     assert f"/api/results/{table.name}/settings" in page

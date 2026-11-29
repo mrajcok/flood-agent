@@ -1,0 +1,396 @@
+"""Semantic Layer scope (ADR 0007), at the Notebook Run seam: what an AI Cell's Run sends the LLM for the tables
+ticked on it and those the Cells above added."""
+
+import json
+import shutil
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import (
+    ScriptedLLM,
+    add_ai_cell,
+    add_sql_cell,
+    all_telemetry_values,
+    collect,
+    latest_run,
+    tables_in,
+    tool_call,
+)
+
+from flood_agent.events import CountEvent, ScopeAdded, TraceLive
+from flood_agent.llm import TextChunk
+from flood_agent.semantic_layer import SemanticLayer
+
+REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
+
+
+@pytest.fixture
+def semantic_layer_path(tmp_path) -> Path:
+    """A copy of the shipped Semantic Layer (all three tables), which a test may edit."""
+    return Path(shutil.copy(REAL, tmp_path / "semantic_layer.yaml"))
+
+
+@pytest.fixture
+async def agent_and_llm(make_agent):
+    llm = ScriptedLLM(*([TextChunk(f"Answer {n}.")] for n in range(1, 9)))
+    return await make_agent(llm), llm
+
+
+async def run(agent, nb, cell):
+    return [e async for e in agent.notebooks.run_cell(nb, cell)]
+
+
+def set_scope(agent, nb, cell, *tables):
+    draft = agent.notebooks.cell(nb, cell).draft
+    agent.notebooks.save_draft(nb, cell, replace(draft, settings=replace(draft.settings, scope=tables)))
+
+
+def additions(messages) -> list[str]:
+    return [m["content"] for m in messages
+            if m["role"] == "user" and m["content"].startswith("[Semantic Layer:")]
+
+
+async def test_the_system_prompt_is_the_same_whatever_the_scope_and_holds_no_tables_own_part(agent_and_llm):
+    agent, llm = agent_and_llm
+    for scope in ((), ("flows",), ("flows", "dns_metadata", "diameter")):
+        nb = agent.notebooks.create_notebook()
+        await run(agent, nb, add_ai_cell(agent, nb, prompt="q", scope=scope))
+    systems = {call[0]["content"] for call in llm.calls}
+    assert len(systems) == 1
+    prompt = systems.pop()
+    layer = SemanticLayer(REAL)
+    assert f"# Semantic Layer\n{layer.shared_part()}\n# Result Tables\n" in prompt
+    for table in layer.table_names():
+        assert f"\n{table}:\n" not in prompt
+    assert "columns:\n" not in prompt and "\nmetrics:\n" not in prompt
+    said = " ".join(prompt.split())
+    assert "`[Semantic Layer: <tables>]` message or from add_to_scope" in said
+    assert "A table must be in the conversation before you query it" in said
+
+
+async def test_the_ticked_tables_are_sent_as_one_message_just_before_the_prompt(agent_and_llm):
+    agent, llm = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="top ports", scope=("dns_metadata", "flows")))
+    body = SemanticLayer(REAL).addition(["flows", "dns_metadata"], [])
+    assert llm.calls[0][1:] == [
+        {"role": "user", "content": f"[Semantic Layer: flows, dns_metadata]\n{body}"},
+        {"role": "user", "content": "top ports"},
+    ]
+
+
+async def test_nothing_ticked_sends_no_addition(agent_and_llm):
+    agent, llm = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="hello"))
+    assert llm.calls[0][1:] == [{"role": "user", "content": "hello"}]
+
+
+async def test_a_cell_below_gets_the_addition_from_history_and_repeats_no_inherited_table(agent_and_llm):
+    agent, llm = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="two", scope=("flows",)))
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="three", scope=("flows", "diameter")))
+    first = additions(llm.calls[0])
+    assert additions(llm.calls[1]) == first  # nothing added twice
+    third = additions(llm.calls[2])
+    assert third[:1] == first and len(third) == 2
+    assert third[1].startswith("[Semantic Layer: diameter]\n")
+    assert llm.calls[2][-2:] == [{"role": "user", "content": third[1]}, {"role": "user", "content": "three"}]
+
+
+async def test_only_what_the_cells_above_added_in_their_current_runs_is_inherited(agent_and_llm):
+    agent, llm = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    above = add_ai_cell(agent, nb, prompt="one", scope=("flows",))
+    below = add_ai_cell(agent, nb, prompt="two", scope=("flows",))
+    await run(agent, nb, below)  # before the Cell above has run: it adds flows itself
+    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == ["[Semantic Layer: flows]", "two"]
+    await run(agent, nb, above)
+    set_scope(agent, nb, above)  # a Draft is not inherited from: the Run still has flows
+    await run(agent, nb, below)
+    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == [
+        "[Semantic Layer: flows]", "one", "Answer 2.", "two"]
+    await run(agent, nb, above)  # now its current Run adds nothing
+    await run(agent, nb, below)
+    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == [
+        "one", "Answer 4.", "[Semantic Layer: flows]", "two"]
+
+
+async def test_changing_a_cells_scope_and_rerunning_it_makes_the_cells_below_stale(agent_and_llm):
+    agent, _ = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    above = add_ai_cell(agent, nb, prompt="one", scope=("flows",))
+    below = add_ai_cell(agent, nb, prompt="two")
+    await run(agent, nb, above)
+    await run(agent, nb, below)
+    assert not agent.notebooks.cell(nb, above).edited
+    set_scope(agent, nb, above, "flows", "diameter")
+    assert agent.notebooks.cell(nb, above).edited
+    assert agent.notebooks.stale_ids(nb) == []
+    await run(agent, nb, above)
+    assert not agent.notebooks.cell(nb, above).edited
+    assert agent.notebooks.stale_ids(nb) == [below]
+
+
+async def test_editing_the_semantic_layer_changes_no_history_and_makes_no_cell_stale(make_agent, semantic_layer_path):
+    llm = ScriptedLLM([TextChunk("A.")], [TextChunk("B.")])
+    first = await make_agent(llm)
+    nb = first.notebooks.create_notebook()
+    above = add_ai_cell(first, nb, prompt="one", scope=("flows",))
+    below = add_ai_cell(first, nb, prompt="two")
+    await run(first, nb, above)
+    await run(first, nb, below)
+    sent = additions(llm.calls[1])
+    await first.aclose()
+
+    semantic_layer_path.write_text(REAL.read_text().replace("Source port", "EDITED port"))
+    later = ScriptedLLM([TextChunk("C.")])
+    again = await make_agent(later)
+    assert again.notebooks.stale_ids(nb) == []
+    await run(again, nb, below)
+    assert additions(later.calls[0]) == sent and "EDITED" not in sent[0]
+
+
+@pytest.mark.generated_data
+async def test_no_telemetry_value_reaches_the_llm_through_an_addition(agent_and_llm, telemetry_db):
+    agent, llm = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="q", scope=("flows", "dns_metadata", "diameter")))
+    sent = llm.all_sent_text()
+    curated = REAL.read_text()  # the YAML's own examples are hand-written, and may happen to match a record
+    assert [v for v in all_telemetry_values(telemetry_db) if len(v) >= 7 and v in sent and v not in curated] == []
+
+
+async def test_the_run_records_the_scope_and_the_trace_shows_what_was_added(agent_and_llm):
+    agent, _ = agent_and_llm
+    nb = agent.notebooks.create_notebook()
+    first = add_ai_cell(agent, nb, prompt="one", scope=("flows",))
+    second = add_ai_cell(agent, nb, prompt="two", scope=("flows", "diameter"))
+    await run(agent, nb, first)
+    await run(agent, nb, second)
+    record = latest_run(agent, nb, second)
+    assert record["settings"]["scope"] == ["flows", "diameter"]  # the ticked tables
+    assert record["added_tables"] == ["diameter"]  # what the history gained
+    [entry] = [e for e in record["trace"]["entries"] if e["kind"] == "scope_added"]
+    assert entry["tables"] == ["diameter"] and entry["labels"] == ["Diameter"]
+    assert entry["message"] == record["messages"][0]["content"]
+
+
+# --- add_to_scope -------------------------------------------------------------------------------------
+
+
+async def test_add_to_scope_returns_the_tables_part_and_the_metrics_now_complete(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="dns_metadata")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="q", scope=("flows",)))
+    result = llm.calls[1][-1]
+    assert result["role"] == "tool"
+    body = SemanticLayer(REAL).addition(["dns_metadata"], ["flows"])
+    assert result["content"] == f"[Semantic Layer: dns_metadata]\n{body}"
+    assert "flows_dns_join:" in result["content"] and "bits_per_second:" not in result["content"]
+    assert llm.calls[1][0] == llm.calls[0][0]  # the system prompt is unchanged
+
+
+def headings(messages) -> list[str]:
+    return [m["content"].split("\n")[0] for m in messages if m["role"] in ("user", "tool")]
+
+
+async def test_a_table_the_llm_adds_is_recorded_ticked_in_the_draft_and_inherited_below(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="flows")], [TextChunk("One.")], [TextChunk("Two.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    above = add_ai_cell(agent, nb, prompt="one", scope=("diameter",))
+    draft = agent.notebooks.cell(nb, above).draft
+    agent.notebooks.save_draft(nb, above, replace(draft, scope_manual=True))
+    below = add_ai_cell(agent, nb, prompt="two", scope=("flows",))
+    await run(agent, nb, above)
+
+    record = latest_run(agent, nb, above)
+    assert record["added_tables"] == ["diameter", "flows"]
+    assert agent.notebooks.cell(nb, above).run.settings.scope == ("flows", "diameter")  # the Semantic Layer's order
+    ticked = agent.notebooks.cell(nb, above)
+    assert ticked.draft.settings.scope == ("flows", "diameter")
+    assert ticked.draft.scope_manual and ticked.prompt == "one"  # the rest of the Draft is kept
+    assert not ticked.edited
+
+    assert agent.notebooks.inherited_scopes(nb)[below] == {"flows": 1, "diameter": 1}
+    await run(agent, nb, below)
+    assert headings(llm.calls[-1][1:]) == [
+        "[Semantic Layer: diameter]", "one", "[Semantic Layer: flows]", "two"]
+    assert latest_run(agent, nb, below)["added_tables"] == []
+
+
+async def test_the_trace_says_the_llm_added_a_table_to_scope(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="flows")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    events = await run(agent, nb, cell)
+    entries = latest_run(agent, nb, cell)["trace"]["entries"]
+    assert [e["kind"] for e in entries] == ["llm_step", "tool_call", "scope_added", "llm_step"]
+    added = entries[2]
+    assert added["tables"] == ["flows"] and added["labels"] == ["IPFIX"]
+    assert added["message"] == llm.calls[1][-1]["content"]
+    assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("flows",)]
+
+
+async def test_a_table_already_in_scope_adds_nothing(make_agent):
+    llm = ScriptedLLM(
+        [TextChunk("Above.")],
+        [tool_call("add_to_scope", "c1", table="flows"), tool_call("add_to_scope", "c2", table="diameter"),
+         tool_call("add_to_scope", "c3", table="dns_metadata"),
+         tool_call("add_to_scope", "c4", table="dns_metadata")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
+    cell = add_ai_cell(agent, nb, prompt="two", scope=("diameter",))
+    events = await run(agent, nb, cell)
+    inherited, ticked, added, again = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
+    for result, table in ((inherited, "flows"), (ticked, "diameter"), (again, "dns_metadata")):
+        assert json.loads(result) == {"success": True, "note": f"{table} is already in scope; nothing was added."}
+    assert added.startswith("[Semantic Layer: dns_metadata]\n") and "flows_dns_join:" in added
+    assert latest_run(agent, nb, cell)["added_tables"] == ["diameter", "dns_metadata"]
+    assert agent.notebooks.cell(nb, cell).draft.settings.scope == ("dns_metadata", "diameter")
+    assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("dns_metadata",)]
+
+
+async def test_an_unknown_table_is_a_value_free_error_and_adds_nothing(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="172.30.41.7")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    await run(agent, nb, cell)
+    result = json.loads(llm.calls[1][-1]["content"])
+    assert result["success"] is False and "No such Telemetry table" in result["error"]
+    assert "172.30.41.7" not in result["error"]
+    record = latest_run(agent, nb, cell)
+    assert record["added_tables"] == [] and record["settings"]["scope"] == []
+    assert "scope_added" not in [e["kind"] for e in record["trace"]["entries"]]
+
+
+async def test_a_run_stopped_before_the_step_is_saved_adds_nothing(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", "c1", table="flows"),
+                       tool_call("run_count_query", "c2", sql="SELECT COUNT(*) FROM flows", title="n")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    events = []
+    async for event in agent.notebooks.run_cell(nb, cell):
+        events.append(event)
+        if isinstance(event, TraceLive) and event.entry["kind"] == "tool_call":  # added, but the step is not saved
+            agent.notebooks.stop_cell(nb, cell)
+    record = latest_run(agent, nb, cell)
+    assert record["status"] == "stopped"
+    assert record["added_tables"] == [] and record["settings"]["scope"] == []
+    assert agent.notebooks.cell(nb, cell).draft.settings.scope == ()
+    assert not [e for e in events if isinstance(e, ScopeAdded)]
+
+
+# --- the query gate -----------------------------------------------------------------------------------
+
+PORTS = "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport"
+REFUSED = {"success": False, "error": "flows is not in scope; call add_to_scope first"}
+ADDED_THIS_STEP = {"success": False, "error": "flows was added to scope in this step: read what add_to_scope returned, "
+                                              "then run the query in your next step"}
+
+
+def tool_results(messages) -> list[str]:
+    return [m["content"] for m in messages if m["role"] == "tool"]
+
+
+async def test_a_query_on_a_table_out_of_scope_is_refused_until_a_step_after_the_llm_adds_it(make_agent):
+    query = tool_call("run_query", "c3", sql=PORTS, title="ports")
+    llm = ScriptedLLM(
+        [tool_call("run_query", "c1", sql=PORTS, title="ports")],
+        [tool_call("add_to_scope", "c2", table="flows"), query],  # written before the LLM read what flows holds
+        [tool_call("run_query", "c4", sql=PORTS, title="ports")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q", scope=("diameter",))
+    await run(agent, nb, cell)
+
+    refused, _, too_soon, made = tool_results(llm.calls[-1])
+    assert json.loads(refused) == REFUSED
+    assert json.loads(too_soon) == ADDED_THIS_STEP
+    assert json.loads(made)["success"] is True
+    assert [t.name for t in tables_in(agent, nb)] == [json.loads(made)["result_table"]]
+    assert latest_run(agent, nb, cell)["status"] == "ok"
+
+
+async def test_a_count_query_on_a_table_out_of_scope_is_refused_until_the_llm_adds_it(make_agent):
+    count = "SELECT COUNT(*) FROM FLOWS"
+    llm = ScriptedLLM(
+        [tool_call("run_count_query", "c1", sql=count, title="n")],
+        [tool_call("add_to_scope", "c2", table="flows")],
+        [tool_call("run_count_query", "c3", sql=count, title="n")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    events = await run(agent, nb, add_ai_cell(agent, nb, prompt="q"))
+
+    refused, _, counted = tool_results(llm.calls[-1])
+    assert json.loads(refused) == REFUSED
+    assert json.loads(counted) == {"success": True, "count": 3}
+    assert [e.value for e in events if isinstance(e, CountEvent)] == [3]
+
+
+async def test_the_scope_a_cell_inherits_lets_it_query(make_agent):
+    llm = ScriptedLLM([TextChunk("Above.")], [tool_call("run_query", sql=PORTS, title="ports")], [TextChunk("Below.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="two"))
+    assert json.loads(tool_results(llm.calls[-1])[0])["success"] is True
+
+
+async def test_tables_in_the_results_database_are_never_refused_whatever_they_were_made_from(make_agent):
+    names: dict[str, str] = {}
+    llm = ScriptedLLM(
+        lambda messages: [
+            tool_call("run_query", "c1", sql=f"SELECT * FROM {names['result']}", title="again"),
+            tool_call("run_query", "c2", sql="SELECT * FROM kept_ports JOIN lookup_ports USING (dport)", title="joined"),
+            tool_call("run_count_query", "c3", sql=f"SELECT COUNT(*) FROM {names['result']}", title="n")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    for _ in range(2):  # SQL Cells are not limited: the user wrote their queries
+        await run(agent, nb, add_sql_cell(agent, nb, PORTS))
+    names["result"], saved = [t.name for t in tables_in(agent, nb)]
+    agent.tables.update(saved, new_name="kept_ports")
+    agent.tables.add_lookup("ports", "dport\n8443")
+
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="q"))
+    assert [json.loads(r)["success"] for r in tool_results(llm.calls[-1])] == [True, True, True]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM flows, json_each('[1]')",  # beside something the table sources do not recognise
+    "SELECT COUNT(*) FROM (SELECT 1 FROM sqlite_master) CROSS JOIN flows",
+    "SELECT COUNT(*) FROM (SELECT 1) WHERE EXISTS (SELECT 1 FROM main.flows)",
+    "SELECT COUNT(*) FROM (WITH t AS (SELECT * FROM flows) SELECT * FROM t)",
+])
+async def test_a_telemetry_table_is_refused_however_the_query_reaches_it(make_agent, sql):
+    llm = ScriptedLLM([tool_call("run_count_query", sql=sql, title="n")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    await collect(agent, "q")
+    assert json.loads(tool_results(llm.calls[-1])[0]) == REFUSED
+
+
+@pytest.mark.generated_data
+async def test_a_refusal_names_every_table_out_of_scope_and_nothing_else_from_the_query(make_agent):
+    sql = ("SELECT COUNT(*) FROM flows f JOIN dns_metadata d ON d.sip = f.sip "
+           "JOIN diameter m ON m.session_id = d.question WHERE f.sip = '203.0.113.9'")
+    llm = ScriptedLLM([tool_call("add_to_scope", "c1", table="diameter"),
+                       tool_call("run_count_query", "c2", sql=sql, title="n")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    await collect(agent, "q")
+    assert json.loads(tool_results(llm.calls[-1])[1])["error"] == "\n".join((
+        ADDED_THIS_STEP["error"].replace("flows", "diameter"),
+        "dns_metadata is not in scope; call add_to_scope first",
+        "flows is not in scope; call add_to_scope first"))

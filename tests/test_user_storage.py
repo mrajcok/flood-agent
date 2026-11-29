@@ -186,7 +186,7 @@ def test_everyone_reads_the_same_telemetry_database(alice, bob):
 def test_an_ai_cell_creates_its_result_table_in_the_signed_in_users_results_database(alice, bob, agent, llm):
     llm.steps = table_script()
 
-    ask(bob, "top ports")
+    ask(bob, "top ports", scope="flows")
 
     (table,) = agent.for_user(BOB).tables.names()
     in_database = "SELECT name FROM sqlite_master WHERE name = ?"
@@ -221,6 +221,7 @@ def test_an_ai_cell_cannot_reach_another_users_table_even_by_naming_that_user(al
         ("run_query", {"sql": "SELECT 1 AS a", "title": "t"}),
         ("run_count_query", {"sql": "SELECT COUNT(*) FROM flows", "title": "t"}),
         ("describe_table", {"name": "flows"}),
+        ("add_to_scope", {"table": "flows"}),
         ("show_table", {"result_table": "rt_x"}),
         ("show_chart", {"vega_lite_spec": {"mark": "bar", "data": {"name": "rt_x"}}}),
     ],

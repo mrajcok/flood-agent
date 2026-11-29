@@ -3,7 +3,7 @@
   .nb .nb-title { margin: .2rem 0 .4rem; font-size: 1.15rem; }
   /* Report View: the cells show only what they produced. Traces and table info are hidden by the body's hide-* classes. */
   .report-view #cells .gutter, .report-view #cells .cell-tools, .report-view #cells .cell-insert, .report-view #cells .head,
-  .report-view #cells .sql-tools, .report-view #cells .time-chips, .report-view #cells .cell-canned, .report-view #cells .cell-actions, .report-view #cells .earlier-tables,
+  .report-view #cells .sql-tools, .report-view #cells .time-chips, .report-view #cells .cell-canned, .report-view #cells .scope-row, .report-view #cells .cell-actions, .report-view #cells .earlier-tables,
   .report-view #cells .output-toggle, .report-view #cells .sql-note, .report-view #cells .badge.edited, .report-view #cells .pager a,
   .report-view #cells .cells-empty, .report-view #cells .cellblock[data-state="not-run"], .report-view #cells .cellblock[data-empty="true"] { display: none !important; }
   .report-view.outputs-collapsed #cells .cellblock .output { display: block !important; }
@@ -88,6 +88,9 @@
   .cell-canned li.follow { padding-left: 1.6rem; }
   .cell-canned .fails { color: #a40; font-size: .8em; }
   .cellblock textarea.cell-prompt[readonly] { background: #f6f7fa; }
+  .cellblock .scope-row { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .8rem; margin-top: .3rem; font-size: .82rem; color: #4b5263; }
+  .cellblock .scope-box { display: inline-flex; align-items: center; gap: .25rem; }
+  .cellblock .scope-box small { color: #8a91a3; }
   /* The AI and SQL boxes are one line, and grow with their text (a newline, or a wrapped line). */
   .cellblock textarea.autosize { min-height: 0; }
   @supports (field-sizing: content) { .cellblock textarea.autosize { field-sizing: content; resize: none; } }

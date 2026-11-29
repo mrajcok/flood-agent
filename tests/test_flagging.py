@@ -4,7 +4,7 @@ for the analyst (reply note + Trace `flag` entries), and never sent to the LLM."
 import json
 
 import pytest
-from conftest import ScriptedLLM, ask, collect, last_tool_result, tool_call
+from conftest import ScriptedLLM, add_ai_cell, ask, collect, last_tool_result, tool_call
 
 from flood_agent.events import FlagEvent, TraceReady
 from flood_agent.flagging import find_unseen_values
@@ -53,7 +53,10 @@ async def test_values_the_llm_legitimately_knows_are_not_flagged(make_agent):
             "I filtered on etime < 1500000000000 and limit 1,000,000."  # own SQL
         )],
     )
-    events = await collect(await make_agent(llm), "Look at 198.51.100.7 around 3 Gbps")
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="Look at 198.51.100.7 around 3 Gbps", scope=("flows",))
+    events = [e async for e in agent.notebooks.run_cell(nb, cell)]
     assert flags_of(events) == []
     assert trace_flags(events) == []
 
@@ -68,7 +71,7 @@ async def test_a_value_in_the_query_sent_with_the_same_reply_is_not_flagged(make
          tool_call("run_query", sql=bounded, title="t")],
         [TextChunk("Done.")],
     )
-    events = await collect(await make_agent(llm), "top ports in the last hour?")
+    events = await collect(await make_agent(llm), "top ports in the last hour?", scope=("flows",))
     assert flags_of(events) == ["203.0.113.99"]  # still flagged: not in the query
 
 
@@ -78,7 +81,7 @@ async def test_row_count_in_query_metadata_is_not_flagged(make_agent):
         [tool_call("run_query", sql="SELECT * FROM flows", title="t")],
         lambda msgs: [TextChunk(f"Got {last_tool_result(msgs)['row_count']} rows.")],
     )
-    events = await collect(await make_agent(llm), "show flows")
+    events = await collect(await make_agent(llm), "show flows", scope=("flows",))
     assert flags_of(events) == []
 
 

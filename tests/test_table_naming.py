@@ -44,7 +44,7 @@ async def test_llm_title_still_appears_in_the_system_prompt(make_agent):
     )
     agent = await make_agent(llm)
     notebook = agent.notebooks.create_notebook()
-    await collect(agent, "q", notebook)
-    await collect(agent, "q2", notebook)
+    await collect(agent, "q", notebook, scope=("flows",))
+    await collect(agent, "q2", notebook, scope=("flows",))
     system = llm.calls[2][0]["content"]
     assert "Top ports by bytes" in system and "rt_" in system

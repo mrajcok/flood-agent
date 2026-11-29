@@ -8,12 +8,13 @@ only the Agent needs (`raw_error`, `executed_sql`, the raw text of unreadable co
 `internal` part of the wire format that no projection reads; they reach only the Trace.
 """
 import json
-from dataclasses import dataclass, fields
-from typing import Any
+from dataclasses import Field, dataclass, field, fields
+from typing import Any, Literal
 
 from flood_agent.table_sources import Sources, from_names
 
 UNREADABLE = "The tool returned an unreadable result."
+_IN_PROCESS = {"in_process": True}  # field metadata: the value never crosses the wire
 
 
 @dataclass(frozen=True)
@@ -68,13 +69,19 @@ class AlreadyInScope:
     table: str
 
 
+FailureKind = Literal["wrong_count_shape", "table_gone", "other"]
+"""What a caller decides on: a count that is not one number, or a query reading a table that is not there to read."""
+
+
 @dataclass(frozen=True)
 class Failed:
-    """`error` is value-free and safe for the LLM. The rest is internal (Trace only)."""
+    """`error` is value-free and safe for the LLM. `kind` stays in this process: it is never encoded or projected.
+    The rest is internal (Trace only)."""
     error: str
     raw_error: str | None = None
     executed_sql: str | None = None
     raw_content: str | None = None  # the undecodable text, when that is why this failed
+    kind: FailureKind = field(default="other", metadata=_IN_PROCESS)
 
 
 @dataclass(frozen=True)
@@ -101,7 +108,7 @@ _KIND_OF = {cls: kind for kind, cls in _KINDS.items()}
 def encode(outcome: Outcome) -> str:
     """The text an MCP tool returns for this outcome."""
     public, internal = {}, {}
-    for f in fields(outcome):
+    for f in _wire_fields(outcome):
         value = getattr(outcome, f.name)
         if value is None:
             continue
@@ -109,6 +116,10 @@ def encode(outcome: Outcome) -> str:
             value = sorted(value)
         (internal if f.name in _INTERNAL else public)[f.name] = value
     return json.dumps({"outcome": _KIND_OF[type(outcome)], **public, "internal": internal})
+
+
+def _wire_fields(outcome: Outcome | type) -> list[Field]:
+    return [f for f in fields(outcome) if f.metadata != _IN_PROCESS]
 
 
 def decode(text: str) -> Outcome:
@@ -133,7 +144,7 @@ def _decode(text: str) -> Outcome:
     if not isinstance(internal, dict):
         raise TypeError("internal")
     values = {}
-    for f in fields(cls):
+    for f in _wire_fields(cls):
         source = internal if f.name in _INTERNAL else wire
         if f.name in source:
             value = source[f.name]

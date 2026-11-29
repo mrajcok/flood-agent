@@ -17,7 +17,7 @@ from typing import Callable, Iterator
 
 from mcp import StdioServerParameters
 
-from flood_agent import downloads, queries
+from flood_agent import downloads
 from flood_agent.ai_cell_run import AiCellRuns, ClientFactory, ConnectionProvider
 from flood_agent.catalog import Catalog, Table
 from flood_agent.mcp_connection import McpConnection, Transport, stdio_transport
@@ -180,12 +180,11 @@ class UserSpace:
     @staticmethod
     def _refresh_error(what: str, failure: Failed | Stopped) -> str:
         """Log a failed Refresh query and return the plain message to show: the sanitised error the LLM path
-        uses, with a table that has expired since put in words."""
+        uses, or, for a table that has expired or been deleted since, that in words."""
         log.warning("refresh of %s failed: %s", what, failure.raw_error or failure.error)
-        error = failure.error
-        if error == queries.ACCESS_DENIED or "no such table" in error:  # a table it read has expired
-            error = "A table this query reads has expired or been deleted. Ask again to regenerate it."
-        return error
+        if isinstance(failure, Failed) and failure.kind == "table_gone":
+            return "A table this query reads has expired or been deleted. Ask again to regenerate it."
+        return failure.error
 
     def refresh_count(self, display_id: int) -> dict:
         """Refresh a Count Display: run its stored count query again, without the LLM, under the same checks

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Collection, Iterator, NamedTuple
 
 from flood_agent import table_names
-from flood_agent.table_sources import Recorded, fold, sources_of, telemetry_reads
+from flood_agent.table_sources import Authorizer, Recorded, fold, sources_of, telemetry_reads
 from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped
 
 
@@ -395,11 +395,12 @@ _ALLOWED_ACTIONS = {
 _RESULT_WRITES = {sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE}
 
 
-def _authorizer(allowed_tables: set[str] | None = None):
+def _authorizer(allowed_tables: set[str] | None = None, refused_reads: set[str] | None = None):
     """Single authorizer enforcing both policies (SQLite allows only one per connection):
     1. action allow-list: SELECT/READ/FUNCTION/RECURSIVE, plus create/insert/update on the
        results database for the CTAS. No ATTACH, PRAGMA, DDL/DML elsewhere.
-    2. reads in the results database are limited to `allowed_tables` (the live tables)."""
+    2. reads in the results database are limited to `allowed_tables` (the live tables). The name of each table whose
+       read it refuses is added to `refused_reads`."""
     allowed = {t.lower() for t in allowed_tables or ()}
 
     def authorizer(action, arg1, arg2, dbname, source):
@@ -407,6 +408,8 @@ def _authorizer(allowed_tables: set[str] | None = None):
             if action == sqlite3.SQLITE_READ and dbname == "results":
                 name = (arg1 or "").lower()
                 if not name.startswith("sqlite_") and name not in allowed:
+                    if refused_reads is not None:
+                        refused_reads.add(name)
                     return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
         if action in _RESULT_WRITES and dbname == "results":
@@ -416,18 +419,16 @@ def _authorizer(allowed_tables: set[str] | None = None):
     return authorizer
 
 
-def _open_connection(
-    telemetry_db: Path, results_db: Path, allowed_tables: set[str] | None = None
-) -> sqlite3.Connection:
+def _open_connection(telemetry_db: Path, results_db: Path, authorize: Authorizer | None = None) -> sqlite3.Connection:
     """Read-only Telemetry Database connection with the results database attached and a
-    restrictive authorizer installed."""
+    restrictive authorizer installed: `authorize`, or one that lets no table in the results database be read."""
     con = sqlite3.connect(f"file:{telemetry_db}?mode=ro", uri=True)
     con.execute("ATTACH DATABASE ? AS results", (f"file:{results_db}?mode=rwc",))
     con.create_function("in_cidr", 2, in_cidr, deterministic=True)
     con.create_function("now", 0, now_ms)
     for name, (nargs, fn, types) in _STRING_FUNCTIONS.items():
         con.create_function(name, nargs, _null_safe(fn, types), deterministic=True)
-    con.set_authorizer(_authorizer(allowed_tables))
+    con.set_authorizer(authorize or _authorizer())
     return con
 
 
@@ -464,14 +465,15 @@ def _deadline(con: sqlite3.Connection, timeout_s: float, stop: threading.Event |
         con.set_progress_handler(None, 0)
 
 
-def _failure(e: sqlite3.Error, timed_out: bool, timeout_s: float, stop: threading.Event | None = None,
-             executed_sql: str | None = None) -> Failed | Stopped:
+def _failure(e: sqlite3.Error, timed_out: bool, timeout_s: float, refused_reads: set[str],
+             stop: threading.Event | None = None, executed_sql: str | None = None) -> Failed | Stopped:
     """The outcome of a query SQLite ended: a sanitised `error` for the LLM plus `raw_error` for the Trace;
     `Stopped` when the user's Stop caused it."""
     if stop is not None and stop.is_set() and not timed_out:
         return Stopped(raw_error=str(e), executed_sql=executed_sql)
     error = _TIMEOUT_GUIDANCE.format(s=timeout_s) if timed_out else sanitize_error(str(e))
-    return Failed(error, raw_error=str(e), executed_sql=executed_sql)
+    gone = bool(refused_reads) or str(e).startswith("no such table")  # an expired or deleted table is either
+    return Failed(error, raw_error=str(e), executed_sql=executed_sql, kind="table_gone" if gone else "other")
 
 
 _OUT_OF_SCOPE = "{table} is not in scope; call add_to_scope first"
@@ -480,14 +482,13 @@ _ADDED_THIS_STEP = ("{table} was added to scope in this step: read what add_to_s
 
 
 def _scope_refusal(
-    con: sqlite3.Connection, query: str, allowed_tables: set[str] | None, scope: Collection[str],
-    adding: Collection[str],
+    con: sqlite3.Connection, query: str, authorize: Authorizer, scope: Collection[str], adding: Collection[str],
 ) -> Failed | None:
     """The failure for a `query` that reads a Telemetry table outside `scope`, one line naming each, else
     None. A table among `adding`, on its way into the scope, gets a line saying to try again later rather than to add
-    it. It holds table names only. Leaves `con` under the query authorizer."""
-    read = telemetry_reads(con, query, _authorizer(allowed_tables))
-    con.set_authorizer(_authorizer(allowed_tables))
+    it. It holds table names only. `authorize` is the query authorizer, and `con` is left under it."""
+    read = telemetry_reads(con, query, authorize)
+    con.set_authorizer(authorize)
     outside = sorted(read - {fold(table) for table in scope})
     if not outside:
         return None
@@ -514,7 +515,9 @@ def _run_query(
         select = _for_sqlite(validate_select(sql))
     except QueryRejected as e:
         return Failed(str(e))
-    con = _open_connection(telemetry_db, results_db, allowed_tables)
+    refused_reads: set[str] = set()
+    authorize = _authorizer(allowed_tables, refused_reads)
+    con = _open_connection(telemetry_db, results_db, authorize)
     executed = ""
     try:
         query = f"SELECT * FROM (\n{select}\n) LIMIT {int(max_rows)}"
@@ -525,22 +528,22 @@ def _run_query(
                 # replaced.
                 con.set_authorizer(None)
                 con.execute("BEGIN IMMEDIATE")
-                con.set_authorizer(_authorizer(allowed_tables))
+                con.set_authorizer(authorize)
                 name = _free_name(con, held)
                 executed = f"CREATE TABLE results.{name} AS {query}"
-                if scope is not None and (refusal := _scope_refusal(con, query, allowed_tables, scope, adding)):
+                if scope is not None and (refusal := _scope_refusal(con, query, authorize, scope, adding)):
                     return refusal
                 con.execute(executed)
             except sqlite3.Error as e:
-                return _failure(e, timed_out(), timeout_s, stop, executed_sql=executed)
+                return _failure(e, timed_out(), timeout_s, refused_reads, stop, executed_sql=executed)
         try:
-            sources = sources_of(con, query, _authorizer(allowed_tables), recorded)
+            sources = sources_of(con, query, authorize, recorded)
             con.commit()
             count = con.execute(f"SELECT COUNT(*) FROM results.{name}").fetchone()[0]
             info = [(r[1], r[2]) for r in con.execute(f"PRAGMA results.table_info({name})")]
             cols = _column_types(con, f"results.{name}", info)
         except sqlite3.Error as e:
-            return _failure(e, False, timeout_s, stop, executed_sql=executed)
+            return _failure(e, False, timeout_s, refused_reads, stop, executed_sql=executed)
     finally:
         con.close()
     truncated_to = note = None
@@ -555,7 +558,7 @@ def _explain_query(
     telemetry_db: Path, results_db: Path, sql: str, timeout_s: float, allowed_tables: set[str] | None = None
 ) -> list[dict]:
     select = _for_sqlite(validate_select(sql))
-    con = _open_connection(telemetry_db, results_db, allowed_tables)
+    con = _open_connection(telemetry_db, results_db, _authorizer(allowed_tables))
     try:
         with _deadline(con, timeout_s) as timed_out:
             try:
@@ -590,6 +593,10 @@ def looks_like_count(sql: str) -> bool:
         return False
 
 
+def _wrong_count_shape() -> Failed:
+    return Failed(COUNT_GUIDANCE, kind="wrong_count_shape")
+
+
 def _run_count_query(
     telemetry_db: Path,
     results_db: Path,
@@ -603,27 +610,29 @@ def _run_count_query(
     try:
         select = validate_select(sql)
         if not _COUNT_FORM_RE.match(select):
-            return Failed(COUNT_GUIDANCE)
+            return _wrong_count_shape()
         select = _for_sqlite(select)
     except QueryRejected as e:
         return Failed(str(e))
-    con = _open_connection(telemetry_db, results_db, allowed_tables)
+    refused_reads: set[str] = set()
+    authorize = _authorizer(allowed_tables, refused_reads)
+    con = _open_connection(telemetry_db, results_db, authorize)
     try:
         query = f"SELECT * FROM (\n{select}\n) LIMIT 2"
         with _deadline(con, timeout_s, stop) as timed_out:
             try:
-                if scope is not None and (refusal := _scope_refusal(con, query, allowed_tables, scope, adding)):
+                if scope is not None and (refusal := _scope_refusal(con, query, authorize, scope, adding)):
                     return refusal
                 rows = con.execute(query).fetchall()
             except sqlite3.Error as e:
-                return _failure(e, timed_out(), timeout_s, stop)
+                return _failure(e, timed_out(), timeout_s, refused_reads, stop)
     finally:
         con.close()
     if len(rows) != 1 or len(rows[0]) != 1:
-        return Failed(COUNT_GUIDANCE)
+        return _wrong_count_shape()
     value = rows[0][0]
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return Failed(COUNT_GUIDANCE)
+        return _wrong_count_shape()
     return Counted(value)
 
 
@@ -802,7 +811,9 @@ class QueryRunner:
         (`truncated_to`, `note`).
 
         A `Failed` has a sanitised `error` (safe for the LLM) and, for SQLite errors and scope refusals,
-        a `raw_error`, which is for the Trace and the logs and never the LLM.
+        a `raw_error`, which is for the Trace and the logs and never the LLM. Its `kind` is `table_gone` when the query
+        reads a table that does not exist, or one in the results database that may not be read (expired or deleted),
+        else `other`.
         Setting `stop` aborts the query; the outcome is then `Stopped`.
 
         `scope`, when given, holds the only Telemetry Database tables the query may read (an LLM's Semantic Layer
@@ -818,8 +829,8 @@ class QueryRunner:
               adding: Collection[str] = ()) -> Counted | Failed | Stopped:
         """Run a `SELECT COUNT(...) FROM ...` and return the number itself (no Result Table). The one
         place a telemetry-derived value reaches the LLM, so the select list must be a bare COUNT and
-        the result one non-negative integer. A `Failed` carries `raw_error` like `run`'s, and `scope` and `adding` mean
-        what they do there."""
+        the result one non-negative integer: a `Failed` of kind `wrong_count_shape` otherwise. A `Failed` carries
+        `raw_error` and `kind` like `run`'s, and `scope` and `adding` mean what they do there."""
         readable = self._readable()
         with _database_errors():
             return _run_count_query(self._telemetry_db, self._results_db, sql, self._timeout_s, readable, stop,

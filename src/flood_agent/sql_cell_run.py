@@ -243,7 +243,7 @@ class SqlCellRuns:
             match self.runner.count(sql, stop):
                 case Counted(count=count):
                     return _Count(count)
-                case Failed(error=queries.COUNT_GUIDANCE):
+                case Failed(kind="wrong_count_shape"):
                     pass  # only the wrong shape falls back to a table
                 case failed:
                     return failure(failed)

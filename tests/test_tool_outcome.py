@@ -1,6 +1,7 @@
 """The tool outcome codec: what each outcome kind projects to for the LLM (golden strings), the internal
 part that no projection reads, and content that will not decode."""
 import json
+from dataclasses import replace
 
 import pytest
 from conftest import table_made
@@ -107,4 +108,4 @@ def test_real_run_query_failures_decode_to_the_same_outcome(query_runner):
     for sql in ("SELECT * FROM no_such_table", "DROP TABLE flows"):
         outcome = query_runner().run(sql, 10)
         assert isinstance(outcome, Failed)
-        assert decode(encode(outcome)) == outcome
+        assert decode(encode(outcome)) == replace(outcome, kind="other")  # the kind stays in this process

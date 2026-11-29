@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    RANDOM_NAMES,
     SHIPPED_SEMANTIC_LAYER,
     TEST_USERS,
     canned_params,
@@ -92,7 +93,7 @@ async def test_every_canned_prompt_produces_its_declared_outcome(canned, make_ag
     assert canned.expect.notice in text
     assert any(isinstance(e, TurnError) for e in events) == canned.expect.turn_error
     values = leakable_values(telemetry_db, canned)
-    sent = [re.sub(r"rt_\w+", "", call) for call in llm.calls]  # Result Table names are random, not telemetry
+    sent = [re.sub(RANDOM_NAMES, "", call) for call in llm.calls]
     leaked = {v for v in values for call in sent if v in call}
     assert not leaked
 

@@ -2,8 +2,9 @@
 
     uv run scripts/check.py [FEATURE ...] [--base REF] [--dry-run] [--force]
 
-Browser tests are picked from the files changed since the merge-base with REF (default origin/main), including
-uncommitted and untracked files:
+Browser tests are picked from the files changed since the merge-base with REF, including uncommitted and untracked
+files. REF defaults to whichever of origin/main and the local `spec/*` integration branches HEAD is fewest commits ahead
+of, so a ticket branch is compared with its integration branch, not with everything already merged there.
 - a change to something every page uses (SHARED below) runs the full browser suite;
 - otherwise each changed test file `tests/test_<feature>[_page|_browser].py`, and each FEATURE given, runs
   `tests/test_<feature>*_browser.py`.
@@ -12,9 +13,14 @@ Changed source files with no browser tests picked are listed, so you can name th
 A command that already passed on identical files (same Git tree, counting uncommitted and untracked files) is skipped,
 in this or any other worktree: a clean merge often yields a tree that has passed. --force runs it again. Ruff always
 runs, because it may fix files.
+
+Test runs hold a lock shared by every worktree, so checks started in parallel run their tests one after another instead
+of exhausting the machine's memory together.
 """
 
 import argparse
+import fcntl
+import functools
 import os
 import shutil
 import subprocess
@@ -34,6 +40,13 @@ SHARED_DIRS = ("src/flood_agent/static/",)
 def git(*args: str, env: dict[str, str] | None = None) -> list[str]:
     out = subprocess.run(["git", *args], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout
     return [line for line in out.splitlines() if line]
+
+
+def default_base() -> str:
+    """origin/main or the `spec/*` branch HEAD is fewest commits ahead of; branches containing HEAD don't count."""
+    specs = [b for b in git("for-each-ref", "--format=%(refname:short)", "refs/heads/spec/")
+             if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", b], cwd=ROOT).returncode]
+    return min(["origin/main", *specs], key=lambda ref: int(git("rev-list", "--count", f"{ref}..HEAD")[0]))
 
 
 def changed_files(base: str) -> list[str]:
@@ -74,6 +87,21 @@ def passes_file() -> Path:
     return ROOT / git("rev-parse", "--git-common-dir")[0] / "check-passes"
 
 
+@functools.cache
+def hold_test_lock() -> int:
+    """Wait for the lock that test runs in every worktree share; held until this process exits."""
+    fd = os.open(ROOT / git("rev-parse", "--git-common-dir")[0] / "check.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        holder = os.read(fd, 100).decode().strip() or "?"
+        print(f"waiting for another check.py run's tests to finish (pid {holder})", flush=True)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, str(os.getpid()).encode(), 0)
+    return fd
+
+
 def run(cmd: list[str], dry_run: bool, tree: str | None = None, force: bool = False) -> None:
     """Run `cmd`, exiting if it fails. Given a `tree`, skip a command that passed on it, and record a new pass."""
     line = " ".join(cmd)
@@ -85,6 +113,8 @@ def run(cmd: list[str], dry_run: bool, tree: str | None = None, force: bool = Fa
     print("$", line, flush=True)
     if dry_run:
         return
+    if "pytest" in cmd:
+        hold_test_lock()
     if subprocess.run(cmd, cwd=ROOT).returncode:
         sys.exit(f"check failed: {line}")
     if tree:
@@ -95,12 +125,14 @@ def run(cmd: list[str], dry_run: bool, tree: str | None = None, force: bool = Fa
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("features", nargs="*", help="extra features whose browser tests to run")
-    parser.add_argument("--base", default="origin/main", help="compare against the merge-base with this ref")
+    parser.add_argument("--base", help="compare against the merge-base with this ref (default: see above)")
     parser.add_argument("--dry-run", action="store_true", help="print what would run")
     parser.add_argument("--force", action="store_true", help="run commands that already passed on these files")
     args = parser.parse_args()
 
-    changed = changed_files(args.base)
+    base = args.base or default_base()
+    print(f"base: {base}", flush=True)
+    changed = changed_files(base)
     shared = [path for path in changed if is_shared(path)]
     features = set(args.features) | {f for path in changed if (f := feature_of(path))}
 

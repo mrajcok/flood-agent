@@ -1,5 +1,6 @@
 """Each "Generated SQL" in a Trace has an Explain button that shows its Query Plan in a dialog, without the LLM."""
 
+import pytest
 from conftest import ScriptedLLM, tool_call
 from playwright.sync_api import expect
 from test_notebook_browser import run_in_new_notebook
@@ -32,6 +33,7 @@ def test_explain_shows_the_query_plan_in_a_dialog(live_page, build_agent):
     expect(dialog).to_be_hidden()
 
 
+@pytest.mark.tool_errors
 def test_rejected_sql_explains_why(live_page, build_agent):
     page, _ = trace_with(live_page, build_agent, "DELETE FROM flows")
     page.locator("details.trace .sql-label").get_by_role("button", name="Explain").click()

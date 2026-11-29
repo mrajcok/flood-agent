@@ -3,6 +3,7 @@
 import json
 import re
 
+import pytest
 from conftest import ScriptedLLM, ask, collect, last_tool_result, tool_call
 
 from flood_agent.events import TraceReady
@@ -97,6 +98,7 @@ async def test_query_metadata_is_byte_identical_to_what_llm_received(make_agent)
     assert tc["query_metadata"] == sent
 
 
+@pytest.mark.tool_errors
 async def test_failing_then_retrying_turn_records_both_attempts_and_errors(make_agent):
     bad = "SELECT sip FROM flows WHERE sip = 172.30.41.7"
     llm = ScriptedLLM(
@@ -125,6 +127,7 @@ async def test_chart_turn_records_spec_before_and_after_resolution(make_agent):
     assert cs["spec"]["data"] == {"url": f"/api/results/{table}/chart-rows"}
 
 
+@pytest.mark.tool_errors
 async def test_trace_never_reaches_the_llm(make_agent):
     bad = "SELECT sip FROM flows WHERE sip = 172.30.41.7"
     llm = ScriptedLLM(

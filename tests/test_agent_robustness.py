@@ -49,6 +49,7 @@ def assert_valid_history(messages):
 # --- item 2: LLM-controlled arguments ---------------------------------------------------------
 
 
+@pytest.mark.tool_errors
 async def test_invalid_json_arguments_give_the_llm_an_error_not_a_crash(make_agent):
     llm = ScriptedLLM(
         [ToolCallChunk("c1", "run_query", "{not json")],
@@ -62,6 +63,7 @@ async def test_invalid_json_arguments_give_the_llm_an_error_not_a_crash(make_age
     assert last_tool_result(llm.calls[2])["success"] is True
 
 
+@pytest.mark.tool_errors
 async def test_non_object_arguments_are_an_error_result(make_agent):
     llm = ScriptedLLM([ToolCallChunk("c1", "show_table", "[1, 2]")], [TextChunk("ok")])
     events = await collect(await make_agent(llm), "q")
@@ -69,6 +71,7 @@ async def test_non_object_arguments_are_an_error_result(make_agent):
     assert last_tool_result(llm.calls[1])["success"] is False
 
 
+@pytest.mark.tool_errors
 async def test_run_query_without_sql_is_an_error_result_and_counts_as_a_failed_attempt(make_agent):
     llm = ScriptedLLM(
         [tool_call("run_query", "c1", title="t")],
@@ -272,6 +275,7 @@ async def test_next_turn_succeeds_on_a_replacement_server_after_the_server_was_k
     assert mcp_children() == []
 
 
+@pytest.mark.tool_errors
 @pytest.mark.subprocess
 async def test_server_dying_mid_turn_is_a_tool_error_and_the_turn_still_ends_cleanly(build_agent):
     def kill_then_call(messages):
@@ -344,6 +348,7 @@ async def test_show_tools_display_another_notebooks_live_result_table(make_agent
     assert [e.result_table for e in events if isinstance(e, DisplayEvent)] == [elsewhere]
 
 
+@pytest.mark.tool_errors
 @pytest.mark.parametrize("tool", ["show_table", "show_chart"])
 async def test_show_tools_refuse_expired_and_unknown_tables_alike(make_agent, tool):
     llm = ScriptedLLM()

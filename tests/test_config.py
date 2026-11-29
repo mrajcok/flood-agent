@@ -215,6 +215,7 @@ def text_of(events):
     return "".join(e.text for e in events if isinstance(e, TextDelta))
 
 
+@pytest.mark.tool_errors
 async def test_max_failed_attempts_from_the_env_file_sets_the_retry_limit(agent_from_env_file):
     def script():
         return ScriptedLLM(

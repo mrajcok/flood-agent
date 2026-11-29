@@ -2,6 +2,7 @@
 Retention rules are tested on the Table Catalog (test_catalog_rename.py)."""
 
 
+import pytest
 from conftest import ScriptedLLM, last_tool_result, tool_call
 from conftest import ask as run_in_notebook
 
@@ -51,6 +52,7 @@ def test_rename_changes_the_name_everywhere_and_keeps_displays_loading(build_age
     assert "/api/results/top_ports/rows" in page and "/api/results/top_ports/chart-rows" in page
 
 
+@pytest.mark.tool_errors
 def test_new_name_is_queryable_and_old_is_not(build_agent, web_client):
     results, seen = [], {}
 

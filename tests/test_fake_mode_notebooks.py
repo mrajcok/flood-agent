@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    RANDOM_NAMES,
     SHIPPED_SEMANTIC_LAYER,
     add_ai_cell,
     canned_params,
@@ -127,5 +128,5 @@ async def test_every_canned_prompt_run_in_a_notebook_meets_its_declared_expectat
     assert canned.expect.notice in text(events)
     assert any(isinstance(e, TurnError) for e in events) == canned.expect.turn_error
     values = leakable_values(telemetry_db, canned)
-    stored = re.sub(r"rt_\w+", "", json.dumps(agent.notebooks.run_transcript(nb, cell)))
+    stored = re.sub(RANDOM_NAMES, "", json.dumps(agent.notebooks.run_transcript(nb, cell)))
     assert not any(v in stored for v in values)

@@ -1,12 +1,11 @@
 # work items
-- ability to share a copy of a notebook with another user
-  - Export / Import of a notebook as JSON.
 - if a user types in IP addresses or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
 
 # periodically
 - run /improve-codebase-architecture with Opus high
 
 # maybe / TBD
+- ability to share a copy of a notebook with another user. But I don't know how to share an AI cell. Would just the prompt and table results be shared? But the app can't copy a result table to another person's schema.
 - can the system prompt be made more lean?
 - more eval? In particular, there were eval errors with (I think) GLM-5.3. Can we adjust the prompts/semantic layer to get better results, or do we need to use a better model?
 - give each user a "computer"--i.e., a docker sandbox where LLM-generated code can run to analyze data in a result table. This could be tricky: how could we ensure the LLM never sees the data?
@@ -19,7 +18,7 @@
 
 # Possible project names
 Acronym	Expansion	Best Vibe
-F-NATCH	- Notebook for AI, Telemetry, Chat, and Hunting;	Closest phonetic match to F-WATCH
-F-NATS	- Notebook for AI, Telemetry, and SQL;	Most accurate to your exact tech stack
-F-NASH	- Notebook for AI, SQL, and Hunting;	Best blend of SQL querying and threat hunting
-F-CANOPY — Cyber AI Notebook for Operations, Peering, and telemetrY. Suggests overarching visibility across carrier networks and peering borders.
+- F-NATCH	- Notebook for AI, Telemetry, Chat, and Hunting;	Closest phonetic match to F-WATCH
+- F-NATS - Notebook for AI, Telemetry, and SQL;	Most accurate to your - exact tech stack
+- F-NASH	- Notebook for AI, SQL, and Hunting;	Best blend of SQL querying - and threat hunting
+- F-CANOPY - Cyber AI Notebook for Operations, Peering, and telemetrY. Suggests overarching visibility across carrier networks and peering borders.

@@ -2,6 +2,7 @@
 to before these tools went through the tool outcome codec)."""
 import json
 
+import pytest
 from conftest import ScriptedLLM, collect, last_tool_result, tool_call
 from test_charts import CHART_SQL, chart_spec
 
@@ -23,6 +24,7 @@ async def run(make_agent, *calls, **agent_kwargs):
     return sent, events, table
 
 
+@pytest.mark.tool_errors
 async def test_describe_table_found_and_missing_are_sent_as_todays_exact_json(make_agent):
     sent, _, table = await run(make_agent, ("describe_table", lambda t: {"name": t}),
                                ("describe_table", lambda t: {"name": "nope_20200101_000000"}))
@@ -31,6 +33,7 @@ async def test_describe_table_found_and_missing_are_sent_as_todays_exact_json(ma
     assert sent[1] == '{"success": false, "error": "No such table."}'
 
 
+@pytest.mark.tool_errors
 async def test_show_table_ok_and_refused_are_sent_as_todays_exact_json(make_agent):
     sent, events, table = await run(make_agent, ("show_table", lambda t: {"result_table": t}),
                                     ("show_table", lambda t: {"result_table": t, "columns": ["zzz"]}))
@@ -40,6 +43,7 @@ async def test_show_table_ok_and_refused_are_sent_as_todays_exact_json(make_agen
     assert [(e.kind, e.result_table) for e in events if isinstance(e, DisplayEvent)] == [("table", table)]
 
 
+@pytest.mark.tool_errors
 async def test_show_chart_ok_note_and_refused_are_sent_as_todays_exact_json(make_agent):
     sent, events, table = await run(make_agent, ("show_chart", lambda t: {"vega_lite_spec": chart_spec(t)}),
                                     ("show_chart", lambda t: {"vega_lite_spec": {"mark": "bar"}}))

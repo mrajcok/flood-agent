@@ -4,6 +4,7 @@ The Display is saved with the cell that shows it; the table stays owned by the c
 
 import re
 
+import pytest
 from conftest import ScriptedLLM, ask, last_tool_result, main_pane, table_script, tool_call
 
 from flood_agent.llm import TextChunk
@@ -60,6 +61,7 @@ def test_renaming_as_table_is_followed_by_bs_display(build_agent, web_client):
     assert client.get("/api/results/port_totals/rows").status_code == 200
 
 
+@pytest.mark.tool_errors
 def test_showing_a_lookup_table_points_the_llm_at_querying_it(build_agent, web_client):
     llm = ScriptedLLM([tool_call("show_table", result_table="lookup_watch")], [TextChunk("ok")])
     client = web_client(build_agent(llm))

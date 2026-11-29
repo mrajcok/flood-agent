@@ -5,8 +5,12 @@
 Run only the tests for what you changed; the user waits on every run. Test files are named by feature (`test_<feature>.py`, `test_<feature>_page.py`, `test_<feature>_browser.py`), so pick them by glob:
 
 - While iterating: `uv run pytest -q tests/test_<feature>*.py --browser`. Add files for any other feature whose code you touched. Re-run failures with `--lf`.
-- Before committing or merging: `uv run scripts/check.py [FEATURE ...]`. It runs ruff, pyright and the non-browser suite (about 20s), then picks browser tests from the changed files: the features of changed test files and any FEATURE you name, or the full browser suite (about 2 min) when something every page uses changed. `--dry-run` shows what it would run.
+- Before committing or merging: `uv run scripts/check.py [FEATURE ...]`. It runs ruff, pyright and the non-browser suite (about 20s), then picks browser tests from the changed files: the features of changed test files and any FEATURE you name, or the full browser suite (about 2 min) when something every page uses changed. `--dry-run` shows what it would run. Runs started in parallel, from any worktree, queue for their tests.
 - Run the full browser suite (`uv run pytest -m browser --browser`) otherwise only when the user asks.
+
+## Agent worktrees
+
+Write files with Write/Edit: the worktree guard refuses shell heredocs and compound commands that write.
 
 ## Browser tests
 

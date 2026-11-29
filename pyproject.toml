@@ -52,6 +52,7 @@ markers = [
     "network: needs internet access; skipped unless run with --network",
     "generated_data: telemetry_db is the generated database (with DNS and Diameter rows), not the small test one",
     "browser: drives the real app in headless system Chrome (Playwright)",
+    "tool_errors: a tool call is meant to fail (otherwise a failed tool result fails the test; tests/conftest.py)",
 ]
 
 [tool.ruff]

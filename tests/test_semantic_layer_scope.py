@@ -259,6 +259,7 @@ async def test_a_table_already_in_scope_adds_nothing(make_agent):
     assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("dns_metadata",)]
 
 
+@pytest.mark.tool_errors
 async def test_an_unknown_table_is_a_value_free_error_and_adds_nothing(make_agent):
     llm = ScriptedLLM([tool_call("add_to_scope", table="172.30.41.7")], [TextChunk("Done.")])
     agent = await make_agent(llm)
@@ -303,6 +304,7 @@ def tool_results(messages) -> list[str]:
     return [m["content"] for m in messages if m["role"] == "tool"]
 
 
+@pytest.mark.tool_errors
 async def test_a_query_on_a_table_out_of_scope_is_refused_until_a_step_after_the_llm_adds_it(make_agent):
     query = tool_call("run_query", "c3", sql=PORTS, title="ports")
     llm = ScriptedLLM(
@@ -323,6 +325,7 @@ async def test_a_query_on_a_table_out_of_scope_is_refused_until_a_step_after_the
     assert latest_run(agent, nb, cell)["status"] == "ok"
 
 
+@pytest.mark.tool_errors
 async def test_a_count_query_on_a_table_out_of_scope_is_refused_until_the_llm_adds_it(make_agent):
     count = "SELECT COUNT(*) FROM FLOWS"
     llm = ScriptedLLM(
@@ -375,6 +378,7 @@ async def test_tables_in_the_results_database_are_never_refused_whatever_they_we
     "SELECT COUNT(*) FROM (SELECT 1) WHERE EXISTS (SELECT 1 FROM main.flows)",
     "SELECT COUNT(*) FROM (WITH t AS (SELECT * FROM flows) SELECT * FROM t)",
 ])
+@pytest.mark.tool_errors
 async def test_a_telemetry_table_is_refused_however_the_query_reaches_it(make_agent, sql):
     llm = ScriptedLLM([tool_call("run_count_query", sql=sql, title="n")], [TextChunk("Done.")])
     agent = await make_agent(llm)
@@ -382,6 +386,7 @@ async def test_a_telemetry_table_is_refused_however_the_query_reaches_it(make_ag
     assert json.loads(tool_results(llm.calls[-1])[0]) == REFUSED
 
 
+@pytest.mark.tool_errors
 @pytest.mark.generated_data
 async def test_a_refusal_names_every_table_out_of_scope_and_nothing_else_from_the_query(make_agent):
     sql = ("SELECT COUNT(*) FROM flows f JOIN dns_metadata d ON d.sip = f.sip "

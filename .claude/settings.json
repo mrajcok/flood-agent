@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git branch -d ticket/*)",
+      "Bash(git branch -d spec/*)",
+      "Bash(git push origin --delete ticket/*)",
+      "Bash(git push origin --delete spec/*)"
+    ]
+  }
+}

@@ -3,6 +3,7 @@
 import re
 import sqlite3
 
+import pytest
 from conftest import (
     ScriptedLLM,
     all_telemetry_values,
@@ -86,6 +87,7 @@ async def test_the_system_prompt_holds_the_shared_part_of_the_semantic_layer_and
     assert "Destination port" not in system["content"]  # a table's columns are sent only once it is in scope
 
 
+@pytest.mark.tool_errors
 async def test_no_telemetry_value_ever_reaches_the_llm(make_agent, telemetry_db):
     scripts = [
         top_ports_script(),

@@ -193,7 +193,7 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
   outside the scope as it was when that LLM step started is refused, so an added table is queried from the next step.
   A table's `label` and `keywords` are never sent to the LLM. A box is also ticked for you when the prompt has one of
   the table's keywords at the start of a word, or when a Result Table above came from the table, until you tick or
-  untick a box by hand; the eval ticks its Cells from the question's keywords.
+  untick a box by hand; the eval ticks its Cells the same way, from the question and the Cells above it.
 
 ## Eval set and runner (on demand, not CI)
 

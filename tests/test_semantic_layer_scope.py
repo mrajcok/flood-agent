@@ -5,6 +5,7 @@ import json
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import (
@@ -135,6 +136,54 @@ def test_adding_ticks_keeps_the_rest_of_the_stored_settings_and_repeats_no_table
         "prompt": "q", "scope": ["diameter", "flows"], "scope_manual": True}
     assert scopes.with_ticks({"model": "m"}, ("flows",)) == {"model": "m", "scope": ["flows"]}
     assert stored["scope"] == ["diameter"]
+
+
+def no_tables(cell_id: str, run_id: str) -> list:
+    return []
+
+
+def test_auto_tick_suggests_the_tables_with_a_keyword_in_the_prompt(scopes):
+    assert scopes.suggested_ticks("subscriber netflow", [], no_tables) == ("flows", "diameter")
+    assert scopes.suggested_ticks("chart that", [], no_tables) == ()
+
+
+def stored(cell_id: str, kind: str = SQL, added: tuple[str, ...] = ()) -> dict:
+    """A stored Cell whose current Run, `<cell_id>-run`, added `added`."""
+    run = {"id": f"{cell_id}-run", "number": 1, "added_tables": list(added)}
+    return {"id": cell_id, "kind": kind, "draft": {}, "run": run}
+
+
+def made(**sources_by_cell: tuple[str, ...] | None):
+    """A "tables of this Run" function: the current Run of each Cell named made one live Result Table with these
+    sources (None: not known)."""
+
+    def tables_of_run(cell_id: str, run_id: str) -> list:
+        if cell_id not in sources_by_cell or run_id != f"{cell_id}-run":
+            return []
+        sources = sources_by_cell[cell_id]
+        return [SimpleNamespace(sources=None if sources is None else frozenset(sources))]
+
+    return tables_of_run
+
+
+def test_auto_tick_suggests_the_sources_of_the_live_result_tables_of_the_current_runs_above(scopes):
+    above = [
+        stored("a", AI),
+        {"id": "b", "kind": SQL, "draft": {}, "run": None},
+        stored("c"),
+    ]
+    tables_of_run = made(a=("diameter",), b=("dns_metadata",), c=("flows",))
+    assert scopes.suggested_ticks("chart that", above, tables_of_run) == ("flows", "diameter")
+    assert scopes.suggested_ticks("dns", above, tables_of_run) == ("flows", "dns_metadata", "diameter")
+
+
+def test_auto_tick_suggests_nothing_the_cell_inherits(scopes):
+    above = [stored("a", AI, added=("diameter",)), stored("b")]
+    assert scopes.suggested_ticks("flows by imsi", above, made(b=("diameter",))) == ("flows",)
+
+
+def test_auto_tick_suggests_nothing_for_a_result_table_whose_sources_are_not_known(scopes):
+    assert scopes.suggested_ticks("chart that", [stored("a")], made(a=None)) == ()
 
 
 @pytest.fixture

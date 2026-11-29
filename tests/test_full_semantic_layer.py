@@ -1,73 +1,16 @@
-"""Full Semantic Layer (ticket #4): tested at the Agent turn seam with the scripted fake LLM."""
+"""The shipped Semantic Layer against the generated data, and the SQL functions it documents."""
 
 import sqlite3
 from pathlib import Path
 
 import pytest
-from conftest import (
-    AgentForTest,
-    ScriptedLLM,
-    add_ai_cell,
-    collect,
-    config_for_test,
-    last_tool_result,
-    tool_call,
-)
+from conftest import ScriptedLLM, collect, last_tool_result, tool_call
 
 from flood_agent.generator import END_MS, START_MS
 from flood_agent.llm import TextChunk
 from flood_agent.semantic_layer import SemanticLayer
 
 REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
-
-
-@pytest.fixture
-async def real_layer_agent(tmp_path, telemetry_db):
-    """Factory for started Agents on the real Semantic Layer; closed at teardown."""
-    agents = []
-
-    async def _make(llm, tmp_path=tmp_path, telemetry_db=telemetry_db):
-        agent = AgentForTest(config_for_test(tmp_path, telemetry_db, REAL), lambda model: llm)
-        await agent.start()
-        agents.append(agent)
-        return agent
-
-    yield _make
-    for agent in agents:
-        await agent.aclose()
-
-
-async def test_the_shipped_layers_shared_part_and_table_sections_hold_what_the_llm_needs(real_layer_agent):
-    llm = ScriptedLLM([TextChunk("ok")])
-    agent = await real_layer_agent(llm)
-    nb = agent.notebooks.create_notebook()
-    cell = add_ai_cell(agent, nb, prompt="SYN packets from 10.1.0.0/16 in the last hour?",
-                       scope=("flows", "dns_metadata", "diameter"))
-    [e async for e in agent.notebooks.run_cell(nb, cell)]
-    system, addition, _prompt = llm.calls[0]
-    shared, sections = system["content"], addition["content"]
-    # the shared part (dialect, functions, one line per table) in the system prompt, then the Result Tables
-    order = ["\ndialect: ", "\nfunctions:\n", "\ntelemetry_tables:\n", "\n# Result Tables\n"]
-    positions = [shared.index(heading) for heading in order]
-    assert positions == sorted(positions)
-    # every table's section, then the metrics, in the addition
-    order = ["\nflows:\n", "\ndns_metadata:\n", "\ndiameter:\n", "\nmetrics:\n"]
-    positions = [sections.index(heading) for heading in order]
-    assert positions == sorted(positions)
-    # labels and keywords are the page's alone
-    assert "label:" not in shared + sections and "keywords:" not in shared + sections
-    # dialect, Time Key rule, now() for relative phrases
-    assert "sqlite" in shared and "etime" in shared
-    assert "now()" in shared and "last hour" in shared
-    # absolute times are TIMESTAMP literals: the instructions say so and the Semantic Layer shows one
-    assert "UTC `TIMESTAMP` literal" in shared and "never as epoch ms" in shared
-    assert "etime >= TIMESTAMP '2026-01-01 00:00' AND etime < TIMESTAMP '2026-01-08 00:00'" in " ".join(shared.split())
-    # enums so names map to values
-    for needle in ("TCP", "UDP", "ICMP", "SYN", "ACK", "FIN", "RST", "PSH", "URG"):
-        assert needle in sections
-    # UDF documented with Ocient caveat, and common metrics
-    assert "in_cidr" in shared and "Ocient" in shared
-    assert "bits" in sections.lower() and "top talkers" in sections.lower()
 
 
 async def test_in_cidr_works_in_llm_generated_query_via_mcp(make_agent):

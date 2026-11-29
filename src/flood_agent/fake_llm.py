@@ -9,6 +9,7 @@ messages since that message.
 import asyncio
 import json
 import re
+import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import AsyncIterator
@@ -133,8 +134,10 @@ class FakeClient:
             step, calls = Step(text=self._query_failed_reply(e.error)), []
         async for text in self._stream(step.text):
             yield TextChunk(text)
-        for n, (name, arguments) in enumerate(calls):
-            yield ToolCallChunk(f"fake-{step_index}-{n}", name, arguments)
+        for name, arguments in calls:
+            # Unique across the conversation, as a provider's ids are: a result is matched to its call by id, and a
+            # follow-up reads the results of several turns.
+            yield ToolCallChunk(f"fake-{uuid.uuid4().hex}", name, arguments)
         if step.error is not None:
             raise LLMError(step.error)
         yield UsageChunk(prompt_tokens=0, completion_tokens=0, cost=0)
@@ -193,7 +196,13 @@ def _same_prompt(a: str, b: str) -> bool:
 
 def _latest_tool_call_failed(messages: list[dict]) -> bool:
     tool_messages = [m for m in messages if m["role"] == "tool"]
-    return bool(tool_messages) and not json.loads(tool_messages[-1]["content"]).get("success")
+    if not tool_messages:
+        return False
+    try:
+        result = json.loads(tool_messages[-1]["content"])
+    except ValueError:  # what add_to_scope added: the one result sent as text, not Query Metadata, and a success
+        return False
+    return not result.get("success")
 
 
 def _run_parent_first_reply(parent: CannedPrompt) -> str:

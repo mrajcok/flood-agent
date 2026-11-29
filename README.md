@@ -181,9 +181,10 @@ charts with a time x axis, Ctrl+scroll to zoom that axis, drag to pan and double
   each table's one-line `summary`); a table's section, and each metric once all the `tables` it lists are in scope, are
   sent as a message when an AI Cell adds the table to its Semantic Layer scope (the boxes below its prompt), or as
   the result of the LLM's `add_to_scope` call, which ticks the box. A query of the LLM's that reads a Telemetry table
-  outside the scope is refused. A table's `label` and `keywords` are never sent to the LLM. A box is also ticked
-  for you when the prompt has one of the table's keywords at the start of a word, or when a Result Table above came
-  from the table, until you tick or untick a box by hand; the eval ticks its Cells from the question's keywords.
+  outside the scope as it was when that LLM step started is refused, so an added table is queried from the next step.
+  A table's `label` and `keywords` are never sent to the LLM. A box is also ticked for you when the prompt has one of
+  the table's keywords at the start of a word, or when a Result Table above came from the table, until you tick or
+  untick a box by hand; the eval ticks its Cells from the question's keywords.
 
 ## Eval set and runner (on demand, not CI)
 

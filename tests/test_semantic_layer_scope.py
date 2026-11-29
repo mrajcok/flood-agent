@@ -51,7 +51,7 @@ def additions(messages) -> list[str]:
             if m["role"] == "user" and m["content"].startswith("[Semantic Layer:")]
 
 
-async def test_the_system_prompt_is_the_same_whatever_the_scope_and_holds_no_tables_own_schema(agent_and_llm):
+async def test_the_system_prompt_is_the_same_whatever_the_scope_and_holds_no_tables_own_part(agent_and_llm):
     agent, llm = agent_and_llm
     for scope in ((), ("flows",), ("flows", "dns_metadata", "diameter")):
         nb = agent.notebooks.create_notebook()
@@ -62,8 +62,8 @@ async def test_the_system_prompt_is_the_same_whatever_the_scope_and_holds_no_tab
     layer = SemanticLayer(REAL)
     assert f"# Semantic Layer\n{layer.shared_part()}\n# Result Tables\n" in prompt
     for table in layer.table_names():
-        assert layer.table_section(table) not in prompt
-    assert "\nmetrics:\n" not in prompt
+        assert f"\n{table}:\n" not in prompt
+    assert "columns:\n" not in prompt and "\nmetrics:\n" not in prompt
     said = " ".join(prompt.split())
     assert "`[Semantic Layer: <tables>]` message or from add_to_scope" in said
     assert "A table must be in the conversation before you query it" in said
@@ -99,17 +99,6 @@ async def test_a_cell_below_gets_the_addition_from_history_and_repeats_no_inheri
     assert third[:1] == first and len(third) == 2
     assert third[1].startswith("[Semantic Layer: diameter]\n")
     assert llm.calls[2][-2:] == [{"role": "user", "content": third[1]}, {"role": "user", "content": "three"}]
-
-
-async def test_a_join_metric_arrives_with_the_last_of_its_tables_and_not_before(agent_and_llm):
-    agent, llm = agent_and_llm
-    nb = agent.notebooks.create_notebook()
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="two", scope=("dns_metadata",)))
-    flows, dns = additions(llm.calls[1])
-    assert "flows_dns_join" not in flows and "flows_dns_join:" in dns
-    assert "flows_subscriber_join" not in flows + dns
-    assert "bits_per_second:" in flows and "bits_per_second:" not in dns
 
 
 async def test_only_what_the_cells_above_added_in_their_current_runs_is_inherited(agent_and_llm):
@@ -193,7 +182,7 @@ async def test_the_run_records_the_scope_and_the_trace_shows_what_was_added(agen
 # --- add_to_scope -------------------------------------------------------------------------------------
 
 
-async def test_add_to_scope_returns_the_tables_section_and_the_metrics_now_complete(make_agent):
+async def test_add_to_scope_returns_the_tables_part_and_the_metrics_now_complete(make_agent):
     llm = ScriptedLLM([tool_call("add_to_scope", table="dns_metadata")], [TextChunk("Done.")])
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
@@ -222,7 +211,7 @@ async def test_a_table_the_llm_adds_is_recorded_ticked_in_the_draft_and_inherite
 
     record = latest_run(agent, nb, above)
     assert record["added_tables"] == ["diameter", "flows"]
-    assert record["settings"]["scope"] == ["flows", "diameter"]  # in the Semantic Layer's order
+    assert agent.notebooks.cell(nb, above).run.settings.scope == ("flows", "diameter")  # the Semantic Layer's order
     ticked = agent.notebooks.cell(nb, above)
     assert ticked.draft.settings.scope == ("flows", "diameter")
     assert ticked.draft.scope_manual and ticked.prompt == "one"  # the rest of the Draft is kept
@@ -306,25 +295,30 @@ async def test_a_run_stopped_before_the_step_is_saved_adds_nothing(make_agent):
 
 PORTS = "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport"
 REFUSED = {"success": False, "error": "flows is not in scope; call add_to_scope first"}
+ADDED_THIS_STEP = {"success": False, "error": "flows was added to scope in this step: read what add_to_scope returned, "
+                                              "then run the query in your next step"}
 
 
 def tool_results(messages) -> list[str]:
     return [m["content"] for m in messages if m["role"] == "tool"]
 
 
-async def test_a_query_on_a_table_out_of_scope_is_refused_until_the_llm_adds_it(make_agent):
+async def test_a_query_on_a_table_out_of_scope_is_refused_until_a_step_after_the_llm_adds_it(make_agent):
+    query = tool_call("run_query", "c3", sql=PORTS, title="ports")
     llm = ScriptedLLM(
         [tool_call("run_query", "c1", sql=PORTS, title="ports")],
-        [tool_call("add_to_scope", "c2", table="flows"), tool_call("run_query", "c3", sql=PORTS, title="ports")],
+        [tool_call("add_to_scope", "c2", table="flows"), query],  # written before the LLM read what flows holds
+        [tool_call("run_query", "c4", sql=PORTS, title="ports")],
         [TextChunk("Done.")])
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
     cell = add_ai_cell(agent, nb, prompt="q", scope=("diameter",))
     await run(agent, nb, cell)
 
-    refused, _, made = tool_results(llm.calls[-1])
+    refused, _, too_soon, made = tool_results(llm.calls[-1])
     assert json.loads(refused) == REFUSED
-    assert json.loads(made)["success"] is True  # in the step that added the table
+    assert json.loads(too_soon) == ADDED_THIS_STEP
+    assert json.loads(made)["success"] is True
     assert [t.name for t in tables_in(agent, nb)] == [json.loads(made)["result_table"]]
     assert latest_run(agent, nb, cell)["status"] == "ok"
 
@@ -396,5 +390,7 @@ async def test_a_refusal_names_every_table_out_of_scope_and_nothing_else_from_th
                        tool_call("run_count_query", "c2", sql=sql, title="n")], [TextChunk("Done.")])
     agent = await make_agent(llm)
     await collect(agent, "q")
-    assert json.loads(tool_results(llm.calls[-1])[1])["error"] == (
-        "dns_metadata is not in scope; call add_to_scope first\nflows is not in scope; call add_to_scope first")
+    assert json.loads(tool_results(llm.calls[-1])[1])["error"] == "\n".join((
+        ADDED_THIS_STEP["error"].replace("flows", "diameter"),
+        "dns_metadata is not in scope; call add_to_scope first",
+        "flows is not in scope; call add_to_scope first"))

@@ -345,14 +345,14 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         """The settings an AI Cell's Run ran with, as its Trace line says them: the chip's, then the tables ticked for
         its Semantic Layer scope, if any."""
         label = settings_label(ran.model, ran.effort, ran.max_rows)
-        ticked = ", ".join(layer.label(t) for t in layer.in_order(ran.scope))
+        ticked = ", ".join(layer.label(t) for t in ran.scope)
         return f"{label} · Semantic layer: {ticked}" if ticked else label
 
     def ai_view(space: UserSpace, cell: AiCell, run: dict | None, starting: bool, stale: bool,
                 inherited: dict[str, int]) -> dict:
         s, layer = cell.run_settings, space.semantic_layer
         view = runnable_view(cell, run, starting, stale, s.model, s.effort or "", kind=AI, prompt=cell.prompt)
-        view["scope"] = list(layer.in_order(s.scope))
+        view["scope"] = list(s.scope)
         view["scope_manual"] = cell.draft.scope_manual
         view["inherited"] = inherited
         view["scope_boxes"] = [{"table": t, "label": layer.label(t)} for t in layer.table_names()]
@@ -361,7 +361,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         view["output"] = output_items(space, cell)
         ran = cell.run.settings
         view["ran"] = {"prompt": cell.run.prompt, "model": ran.model, "effort": ran.effort or "",
-                       "max_rows": ran.max_rows, "scope": list(layer.in_order(ran.scope))}
+                       "max_rows": ran.max_rows, "scope": list(ran.scope)}
         if not view["running"]:
             view["earlier_tables"] = [
                 {"name": t.name, "settings_url": _table_display_urls(t.name)["settings_url"]}
@@ -420,7 +420,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         unknown = set(form.scope) - set(layer.table_names())
         if unknown:
             raise HTTPException(422, f"unknown table {min(unknown)!r}")
-        settings = AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows, layer.in_order(form.scope))
+        settings = AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows, tuple(form.scope))
         return AiDraft(form.prompt, settings, bool(form.scope_manual))
 
     def new_notebook(space: UserSpace) -> str:

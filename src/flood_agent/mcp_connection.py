@@ -1,6 +1,7 @@
 """The Agent's connection to its one long-lived MCP server.
 
-Interface: `start()`, `tools`, `alive`, `call_tool(name, arguments, user, max_result_rows, scope)`, `aclose()`.
+Interface: `start()`, `tools`, `alive`, `call_tool(name, arguments, user, max_result_rows, scope, adding)`,
+`aclose()`.
 A connection starts once and cannot be restarted after `aclose()`; make a new one. The MCP client's stdio and session contexts must be entered and
 exited in the same task, so a dedicated owner task does both; `start()` and `aclose()` only
 signal it and wait, so they may be called from any task. Tool calls from any task share the one
@@ -18,7 +19,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
 
-from flood_agent.mcp_protocol import META_MAX_RESULT_ROWS, META_SCOPE, META_USER
+from flood_agent.mcp_protocol import META_ADDING, META_MAX_RESULT_ROWS, META_SCOPE, META_USER
 
 
 def _openai_tool(t) -> dict:
@@ -104,12 +105,14 @@ class McpConnection:
 
     async def call_tool(
         self, name: str, arguments: dict, user: str, max_result_rows: int, scope: Collection[str],
+        adding: Collection[str] = (),
     ) -> CallToolResult:
-        """Call a tool for `user`, sending the User, the AI Cell's row cap and the Telemetry tables in the Run's
-        Semantic Layer scope in request `_meta`."""
+        """Call a tool for `user`, sending the User, the AI Cell's row cap, the Telemetry tables a query may read
+        (`scope`) and those on their way into the Run's scope (`adding`) in request `_meta`."""
         if self._session is None:
             raise RuntimeError("MCP connection is not running")
-        meta: dict = {META_USER: user, META_MAX_RESULT_ROWS: max_result_rows, META_SCOPE: list(scope)}
+        meta: dict = {META_USER: user, META_MAX_RESULT_ROWS: max_result_rows, META_SCOPE: list(scope),
+                      META_ADDING: list(adding)}
         return await self._session.call_tool(name, arguments, meta=meta)
 
     async def aclose(self) -> None:

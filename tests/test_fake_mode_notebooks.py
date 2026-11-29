@@ -5,10 +5,18 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import SHIPPED_SEMANTIC_LAYER, add_ai_cell, canned_params, cell_ids, failed_tool_calls, leakable_values
+from conftest import (
+    SHIPPED_SEMANTIC_LAYER,
+    add_ai_cell,
+    canned_params,
+    cell_ids,
+    failed_tool_calls,
+    latest_run,
+    leakable_values,
+)
 
 from flood_agent.events import DisplayEvent, TextDelta, TraceReady, TurnError
-from flood_agent.fake_llm import FakeClient, load_canned_prompts, parent_of
+from flood_agent.fake_llm import Call, CannedPrompt, FakeClient, Step, load_canned_prompts, parent_of
 from flood_agent.model_choices import NO_MODEL
 
 CANNED = load_canned_prompts()
@@ -73,6 +81,33 @@ async def test_a_follow_up_below_its_parents_cell_resolves_the_parents_tables(ma
 
     assert [e.kind for e in events if isinstance(e, DisplayEvent)] == list(f.expect.displays)
     assert "first in an AI Cell above" not in text(events)
+
+
+async def test_a_follow_up_runs_after_other_cells_between_it_and_its_parent(make_agent, telemetry_db):
+    agent, nb = await fake_agent(make_agent)
+    f, parent = follow_up()
+    between = next(c for c in CANNED if c.id == "too-many-rows")
+    cells = [add_ai_cell(agent, nb, prompt=p.prompt, model=NO_MODEL, max_rows=FAKE_CAP) for p in (parent, between, f)]
+    for cell in cells[:2]:
+        await run(agent, nb, cell)
+
+    events = await run(agent, nb, cells[2])
+
+    assert not [e for e in events if isinstance(e, TurnError)]
+    assert latest_run(agent, nb, cells[2])["status"] == "ok"
+
+
+async def test_a_step_that_depends_on_a_successful_call_follows_add_to_scope(make_agent):
+    scripted = CannedPrompt("after-adding", "Add flows, then go on", (
+        Step(tool_calls=(Call("add_to_scope", {"table": "flows"}),)),
+        Step(text="Went on.", if_previous_failed="It failed."),
+    ))
+    agent = await make_agent(FakeClient([scripted], chunk_delay_s=0))
+    nb = agent.notebooks.create_notebook()
+
+    events = await run(agent, nb, add_ai_cell(agent, nb, prompt=scripted.prompt, model=NO_MODEL))
+
+    assert text(events) == "Went on."
 
 
 @pytest.mark.parametrize("canned", canned_params(CANNED))

@@ -63,7 +63,7 @@ The curated description of the Telemetry Database — tables, columns, units, en
 _Avoid_: Schema (too narrow), data dictionary
 
 **Semantic Layer scope**:
-The Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been sent: those in the scope of the AI Cells above it, those ticked for it, and those the LLM adds during the Run. It only grows down a Notebook. The parts every table shares (dialect, Time Key, functions) and a one-line description of every table are always sent; a metric is sent once every table it reads is in scope. A table out of scope cannot be queried by the LLM.
+The Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been sent: those in the scope of the AI Cells above it, those ticked for it, and those the LLM adds during the Run. It only grows down a Notebook. The parts every table shares (dialect, Time Key, functions) and a one-line description of every table are always sent; a metric is sent once every table it reads is in scope. A table out of scope cannot be queried by the LLM, and one the LLM adds can be queried only from its next step.
 _Avoid_: Semantic layer selection, schema filter
 
 **Result Table**:

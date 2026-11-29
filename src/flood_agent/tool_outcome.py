@@ -18,7 +18,8 @@ UNREADABLE = "The tool returned an unreadable result."
 
 @dataclass(frozen=True)
 class ResultTableMade:
-    """A query made a Result Table. `truncated_to` and `note` are set together, only when rows were cut."""
+    """A query made a Result Table. `truncated_to` is set only when rows were cut; `note`, the tool result's wording
+    about the cut, only with it."""
     result_table: str
     columns: list
     row_count: int
@@ -154,6 +155,16 @@ def _sources(wire: list) -> Sources:
     return sources
 
 
+def query_metadata(made: ResultTableMade) -> dict:
+    """The Query Metadata of a Result Table made: the fields of it that may reach the LLM (ADR 0001). The tool result
+    and the SQL Cell's message are both built from this, so its keys and their order are part of what the LLM is
+    sent."""
+    metadata = {"result_table": made.result_table, "columns": made.columns, "row_count": made.row_count}
+    if made.truncated_to is not None:
+        metadata["truncated_to"] = made.truncated_to
+    return metadata
+
+
 def project(outcome: Outcome) -> str:
     """What the LLM is sent for this outcome: built field by field, never by deleting keys from a dict.
     JSON (the Query Metadata the tools returned before the codec: same keys, order and serialisation), except a
@@ -166,10 +177,9 @@ def project(outcome: Outcome) -> str:
         case ScopeRequested():
             raise TypeError("a ScopeRequested is answered by the Agent before anything is projected")
         case ResultTableMade():
-            view: dict = {"success": True, "result_table": outcome.result_table, "columns": outcome.columns,
-                          "row_count": outcome.row_count}
+            view: dict = {"success": True} | query_metadata(outcome)
             if outcome.truncated_to is not None:
-                view |= {"truncated_to": outcome.truncated_to, "note": outcome.note}
+                view["note"] = outcome.note
         case Counted():
             view = {"success": True, "count": outcome.count}
         case TableDescribed():

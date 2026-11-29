@@ -22,7 +22,7 @@ from flood_agent.cell_kinds import AI, MARKDOWN, SQL
 from flood_agent.events import CountEvent, ScopeAdded, TraceLive
 from flood_agent.llm import TextChunk
 from flood_agent.semantic_layer import SemanticLayer
-from flood_agent.semantic_layer_scope import SemanticLayerScope
+from flood_agent.semantic_layer_scope import SemanticLayerScope, telemetry_table
 from flood_agent.tool_outcome import AlreadyInScope, ScopeRequested, TableAdded
 
 REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
@@ -36,7 +36,14 @@ def scopes() -> SemanticLayerScope:
     return SemanticLayerScope(SemanticLayer(REAL))
 
 
-def ran(number: int, *added: str, kind: str = AI, ticked: tuple[str, ...] = ()) -> dict:
+@pytest.mark.parametrize(("name", "table"), [
+    ("flows", "flows"), ("FLOWS", "flows"), ("dns_log", "DNS_Log"),  # the described spelling, whatever it is
+    ("alerts", None), ("flows ", None), ("ﬂows", None), ("Älerts", None)])  # SQLite folds ASCII letters only
+def test_a_telemetry_table_is_known_in_any_case_by_its_described_name(name, table):
+    assert telemetry_table(name, ("flows", "DNS_Log", "älerts")) == table
+
+
+def ran(number: int, *added: str,kind: str = AI, ticked: tuple[str, ...] = ()) -> dict:
     """A stored Cell whose current Run added `added`, with `ticked` ticked in its Draft."""
     return {"kind": kind, "draft": {"scope": list(ticked)}, "run": {"number": number, "added_tables": list(added)}}
 
@@ -314,6 +321,20 @@ async def test_a_runs_added_tables_its_ordered_draft_scope_and_the_scope_added_e
     assert latest_run(agent, nb, cell)["added_tables"] == ["diameter", "dns_metadata"]
     assert agent.notebooks.cell(nb, cell).draft.settings.scope == ("dns_metadata", "diameter")
     assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("dns_metadata",)]
+
+
+async def test_a_table_the_llm_names_in_another_case_is_added_under_its_described_name(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", "c1", table="Flows")],
+                      [tool_call("run_count_query", "c2", sql="SELECT COUNT(*) FROM Flows", title="n")],
+                      [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    events = await run(agent, nb, cell)
+    assert latest_run(agent, nb, cell)["added_tables"] == ["flows"]
+    assert agent.notebooks.cell(nb, cell).draft.settings.scope == ("flows",)
+    assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("flows",)]
+    assert json.loads(tool_results(llm.calls[-1])[1]) == {"success": True, "count": 3}
 
 
 @pytest.mark.tool_errors

@@ -72,6 +72,14 @@ class TraceLive:
 
 
 @dataclass
+class ScopeAdded:
+    """add_to_scope added Telemetry tables to the Run's Semantic Layer scope, now saved with the Run and ticked in
+    the Cell's Draft: the page ticks their boxes."""
+
+    tables: tuple[str, ...]
+
+
+@dataclass
 class TurnError:
     """The Run failed partway. `message` was already streamed to the user (and saved); `detail`
     is the technical description (also in the Trace) for harnesses such as the eval runner."""
@@ -85,4 +93,5 @@ class TurnEnd:
     pass
 
 
-Event = TextDelta | DisplayEvent | CountEvent | TraceEntry | FlagEvent | TraceReady | LlmCallStarted | TraceLive | TurnError | TurnEnd
+Event = (TextDelta | DisplayEvent | CountEvent | TraceEntry | FlagEvent | TraceReady | LlmCallStarted | TraceLive
+         | ScopeAdded | TurnError | TurnEnd)

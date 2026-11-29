@@ -4,7 +4,7 @@ an open page when a Cell above adds their table."""
 from pathlib import Path
 
 import pytest
-from conftest import ScriptedLLM, add_below
+from conftest import GatedLLM, ScriptedLLM, add_below, tool_call
 from playwright.sync_api import expect
 from test_cell_operations_browser import operate
 from test_notebook_browser import open_new_notebook, write_prompt
@@ -57,3 +57,22 @@ def test_a_ticked_box_is_run_and_locks_on_the_cells_below_until_the_cell_above_i
     expect(left).to_be_enabled()
     expect(left).to_be_checked()  # its own tick is still there
     expect(blocks.first.get_by_text("added by [1]")).to_be_hidden()
+
+
+def test_a_box_ticks_live_when_the_llm_adds_its_table_and_stays_ticked(live_page, build_agent):
+    llm = GatedLLM([tool_call("add_to_scope", table="diameter")], [TextChunk("Added it.")])
+    page = live_page(agent=build_agent(llm))
+    cell = open_new_notebook(page)
+    diameter = cell.get_by_role("checkbox", name="Diameter")
+    write_prompt(cell, "timeouts per peer")
+    cell.get_by_role("button", name="Run").click()
+
+    expect(diameter).to_be_checked()  # while the Run is still going: the second LLM call waits for the gate
+    expect(cell.get_by_role("button", name="Stop")).to_be_visible()
+    expect(cell.get_by_role("checkbox", name="IPFIX")).not_to_be_checked()
+    llm.gate.set()
+
+    expect(cell.get_by_role("button", name="Run")).to_be_visible()
+    expect(diameter).to_be_checked()
+    expect(diameter).to_be_enabled()
+    expect(cell.get_by_text("edited, not run")).to_have_count(0)

@@ -185,7 +185,7 @@ def empty_copy(source: Path, to: Path) -> Path:
 
 
 def failed_tool_calls(trace: dict) -> list[dict]:
-    """The Trace's tool calls that failed. A table add_to_scope added is answered with its schema, not JSON."""
+    """The Trace's tool calls that failed. A table add_to_scope added is answered with its part of the Semantic Layer, not JSON."""
     return [e for e in trace["entries"]
             if e["kind"] == "tool_call" and not e["query_metadata"].startswith("[Semantic Layer:")
             and not json.loads(e["query_metadata"]).get("success")]

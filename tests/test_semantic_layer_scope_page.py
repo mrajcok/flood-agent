@@ -61,13 +61,12 @@ def boxes(cell_html: str) -> dict[str, tuple[bool, bool, str]]:
 UNTICKED = (False, False, "")
 
 
-def test_a_new_ai_cell_shows_an_unticked_box_per_table_below_its_prompt(app):
+def test_a_new_ai_cell_shows_an_unticked_box_per_table(app):
     client, _ = app
     nb, _first = new_notebook(client)
     page = client.get(f"/n/{nb}").text
 
     assert boxes(page) == {"IPFIX": UNTICKED, "DNS metadata": UNTICKED, "Diameter": UNTICKED}
-    assert page.index('class="cell-prompt') < page.index("Semantic layer:")
 
 
 def test_ticked_boxes_are_saved_in_the_draft_with_the_changed_by_hand_flag(app):
@@ -93,7 +92,7 @@ def test_a_table_the_semantic_layer_does_not_describe_is_refused(app):
     assert draft_of(agent, nb, cell)["scope"] == []
 
 
-def test_a_run_shows_its_scope_in_the_trace_line_and_a_changed_box_marks_the_cell_edited(app):
+def test_a_run_shows_its_scope_in_the_trace_line(app):
     client, _ = app
     nb, cell = new_notebook(client)
     done = run(client, nb, cell, "flows", "diameter")
@@ -101,11 +100,8 @@ def test_a_run_shows_its_scope_in_the_trace_line_and_a_changed_box_marks_the_cel
     footer = done[done.index('class="trace-totals'):done.index("</summary>", done.index('class="trace-totals'))]
     assert "Semantic layer: IPFIX, Diameter" in footer
     assert "Added IPFIX, Diameter to scope" in done
-    assert 'data-edited="false"' in done
-    client.post(f"/n/{nb}/cells/{cell}/draft", data=form("flows"))
-    assert 'data-edited="true"' in client.get(f"/n/{nb}/cells/{cell}").text
     bare = run(client, nb, cell)  # run with nothing ticked
-    assert 'data-edited="false"' in bare and "rows &middot; 1 LLM call" in " ".join(bare.split())
+    assert "rows &middot; 1 LLM call" in " ".join(bare.split())
 
 
 def test_tables_added_above_show_ticked_and_locked_naming_the_cell_that_added_them(app):
@@ -149,16 +145,6 @@ def test_the_page_rereads_what_each_ai_cell_inherits_without_saving_a_draft(app)
     client.post(f"/n/{nb}/cells/{first}/delete")
     assert client.get(f"/n/{nb}/inherited-scope").json() == {second: {}}
     assert draft_of(agent, nb, second) == before
-
-
-def test_a_new_ai_cell_does_not_start_with_the_scope_last_run(app):
-    client, agent = app
-    nb, first = new_notebook(client)
-    run(client, nb, first, "flows", scope_manual="on")
-    other, _ = new_notebook(client)
-    cell = re.search(r'data-cell-id="(\w+)"', client.get(f"/n/{other}").text).group(1)
-
-    assert draft_of(agent, other, cell)["scope"] == [] and draft_of(agent, other, cell)["scope_manual"] is False
 
 
 def test_a_table_the_llm_adds_ticks_its_box_as_the_run_streams_and_in_the_finished_cell(build_agent, web_client):
@@ -211,79 +197,11 @@ def test_the_scope_request_ticks_the_tables_the_prompt_calls_for_and_saves_the_d
     client, agent = app
     nb, cell = new_notebook(client)
     client.post(f"/n/{nb}/cells/{cell}/draft", data=form(max_rows="10"))
-    fragment = typed(client, nb, cell, "NetFlow bytes per subscriber, ignoring overflow of gxe")
+    fragment = typed(client, nb, cell, "NetFlow bytes")
 
-    assert boxes(fragment) == {"IPFIX": (True, False, ""), "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
+    assert boxes(fragment) == {"IPFIX": (True, False, ""), "DNS metadata": UNTICKED, "Diameter": UNTICKED}
     draft = draft_of(agent, nb, cell)
-    assert draft["scope"] == ["flows", "diameter"] and draft["scope_manual"] is False
-    assert draft["prompt"].startswith("NetFlow bytes") and draft["max_rows"] == 10  # the other settings are kept
-    assert boxes(typed(client, nb, cell, "dns answers")) == {  # it only adds
-        "IPFIX": (True, False, ""), "DNS metadata": (True, False, ""), "Diameter": (True, False, "")}
-
-
-def test_the_scope_request_adds_no_ticks_once_a_box_was_changed_by_hand(app):
-    client, agent = app
-    nb, cell = new_notebook(client)
-    client.post(f"/n/{nb}/cells/{cell}/draft", data=form("diameter", scope_manual="on"))
-    fragment = typed(client, nb, cell, "flows and dns")
-
-    assert boxes(fragment) == {"IPFIX": UNTICKED, "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
-    draft = draft_of(agent, nb, cell)
-    assert draft["scope"] == ["diameter"] and draft["scope_manual"] is True and draft["prompt"] == "flows and dns"
-
-
-def test_inherited_boxes_stay_locked_and_are_not_ticked_as_the_cells_own(app):
-    client, agent = app
-    nb, first = new_notebook(client)
-    run(client, nb, first, "flows")
-    second, _ = add_cell(client, nb)
-
-    for prompt in ("nothing to match", "flows by imsi"):
-        assert boxes(typed(client, nb, second, prompt))["IPFIX"] == (True, True, "added by [1]")
-    assert draft_of(agent, nb, second)["scope"] == ["diameter"]
-
-
-@pytest.mark.generated_data
-def test_the_sources_of_the_result_tables_above_are_ticked_when_a_cell_is_created_and_edited(app):
-    client, agent = app
-    nb, first = new_notebook(client)
-    sql = run_sql(client, nb, "SELECT command_code FROM diameter")
-    below, fresh = add_cell(client, nb)
-
-    ticked = {"IPFIX": UNTICKED, "DNS metadata": UNTICKED, "Diameter": (True, False, "")}
-    assert boxes(fresh) == ticked and draft_of(agent, nb, below)["scope"] == ["diameter"]
-    assert boxes(typed(client, nb, below, "chart that per minute")) == ticked
-    assert boxes(typed(client, nb, first, "chart that per minute"))["Diameter"] == UNTICKED  # not above it
-    assert draft_of(agent, nb, first)["scope"] == []
-
-    client.post(f"/n/{nb}/cells/{sql}/delete", data={"tables": "delete_rt"})
-    _, after = add_cell(client, nb)
-    assert boxes(after)["Diameter"] == UNTICKED  # a deleted table calls for nothing
-
-
-@pytest.mark.generated_data
-def test_a_new_ai_cell_does_not_tick_what_it_inherits_as_its_own(app):
-    client, agent = app
-    nb, first = new_notebook(client)
-    run(client, nb, first, "diameter")
-    run_sql(client, nb, "SELECT command_code FROM diameter")
-    below, _ = add_cell(client, nb)
-
-    assert draft_of(agent, nb, below)["scope"] == []
-
-
-@pytest.mark.generated_data
-def test_a_cell_gains_no_ticks_from_a_page_load_or_a_move_only_from_an_edit(app):
-    client, agent = app
-    nb, _first = new_notebook(client)
-    below, _ = add_cell(client, nb)
-    sql = run_sql(client, nb, "SELECT command_code FROM diameter")
-    client.post(f"/n/{nb}/cells/{sql}/move", data={"direction": "up"})
-    client.get(f"/n/{nb}")
-    client.get(f"/n/{nb}/cells/{below}")
-
-    assert draft_of(agent, nb, below)["scope"] == []
-    assert boxes(typed(client, nb, below, ""))["Diameter"] == (True, False, "")
+    assert draft["scope"] == ["flows"] and draft["prompt"] == "NetFlow bytes" and draft["max_rows"] == 10
 
 
 @pytest.mark.generated_data

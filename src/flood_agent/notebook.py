@@ -172,7 +172,17 @@ class Notebooks:
         return self._store.transcript(run["id"]) if run else []
 
     def _typed(self, row: dict) -> Cell:
-        return typed_cell(row, self._choices.default_model)
+        """The typed Cell for a stored row. An AI Cell's scopes are put in the Semantic Layer's order here, once, so
+        that nothing which reads a typed Cell has to."""
+        cell = typed_cell(row, self._choices.default_model)
+        if not isinstance(cell, AiCell):
+            return cell
+        draft = replace(cell.draft, settings=self._in_order(cell.draft.settings))
+        run = cell.run and replace(cell.run, settings=self._in_order(cell.run.settings))
+        return replace(cell, draft=draft, run=run)
+
+    def _in_order(self, settings: AiRunSettings) -> AiRunSettings:
+        return replace(settings, scope=self._semantic_layer.in_order(settings.scope))
 
     # --- Cells --------------------------------------------------------------------------------------------------
 
@@ -249,8 +259,8 @@ class Notebooks:
         sources = ai_cell_context.sources_above(context.above, self._tables.tables_of_run)
         layer = self._semantic_layer
         called_for = {*layer.matching(draft.prompt), *(t for t in layer.table_names() if fold(t) in sources)}
-        scope = layer.in_order({*draft.settings.scope, *(called_for - context.inherited.keys())})
-        return replace(draft, settings=replace(draft.settings, scope=scope))
+        settings = replace(draft.settings, scope=(*draft.settings.scope, *(called_for - context.inherited.keys())))
+        return replace(draft, settings=self._in_order(settings))
 
     def copy_cell(self, notebook_id: str, cell_id: str) -> str:
         """Insert a copy of a Cell's Draft just below it and return its id. The copy has no Run."""

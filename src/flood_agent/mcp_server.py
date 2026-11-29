@@ -30,7 +30,7 @@ from mcp.server.fastmcp import Context, FastMCP
 
 from flood_agent import logs, queries
 from flood_agent.catalog import CatalogView
-from flood_agent.mcp_protocol import META_MAX_RESULT_ROWS, META_SCOPE, META_USER
+from flood_agent.mcp_protocol import META_ADDING, META_MAX_RESULT_ROWS, META_SCOPE, META_USER
 from flood_agent.notebook_store import rename_data_source
 from flood_agent.tool_outcome import (
     DisplayMade,
@@ -120,6 +120,12 @@ def _scope(ctx: Context) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(table, str) for table in value):
         raise ValueError("The request must carry its Semantic Layer scope, a list of table names, in its _meta.")
     return value
+
+
+def _adding(ctx: Context) -> list[str]:
+    """The tables on their way into the Run's scope, from request `_meta` (none if it names none). They only word a
+    refusal: they let no query through."""
+    return _meta(ctx, META_ADDING) or []
 
 
 LOOKUP_NOT_SHOWABLE = (
@@ -264,7 +270,8 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         a new Result Table (named by the tool). Returns only Query Metadata, never rows."""
         # The raw error and the executed CTAS travel in the outcome's internal part, for the Trace only.
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.run(sql, _max_result_rows(ctx), title, scope=_scope(ctx))))
+        return encode(from_query_result(runner.run(
+            sql, _max_result_rows(ctx), title, scope=_scope(ctx), adding=_adding(ctx))))
 
     @mcp.tool()
     @_in_worker_thread
@@ -273,7 +280,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         No Result Table is created; the count itself is returned to you and you may state it. The user
         is shown it as a one-line Count Display labelled with `title` (a short name for what is counted)."""
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.count(sql, scope=_scope(ctx))))
+        return encode(from_query_result(runner.count(sql, scope=_scope(ctx), adding=_adding(ctx))))
 
     @mcp.tool()
     @_in_worker_thread
@@ -293,9 +300,10 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
     @mcp.tool()
     @_in_worker_thread
     def add_to_scope(table: str, ctx: Context) -> str:
-        """Add a Telemetry table to the Semantic Layer scope when the question needs one whose schema is not yet
-        in the conversation. `table` is its name under telemetry_tables. Returns the table's schema, with any
-        metrics that now apply. Call it before querying the table."""
+        """Add a Telemetry table to the Semantic Layer scope when the question needs one whose part of the Semantic
+        Layer is not yet in the conversation. `table` is its name under telemetry_tables. Returns that part (columns
+        and enums), with any metrics that now apply. Query the table in a later step, after reading it: a query sent
+        alongside this call is refused."""
         for_caller(ctx)
         if table not in settings.restricted_columns_by_table:
             return encode(Failed(

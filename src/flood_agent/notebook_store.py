@@ -12,7 +12,7 @@ import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Callable, Iterable, Literal, Sequence, get_args
+from typing import Any, Callable, Literal, Sequence, get_args
 
 from flood_agent.cell_kinds import AI, MARKDOWN
 
@@ -351,19 +351,23 @@ class NotebookStore:
 
     def add_step(
         self, run_id: str, items: list[tuple[dict, list[tuple]]], adds: Sequence[str] = (),
-        in_order: Callable[[Iterable[str]], Sequence[str]] = tuple,
+        settings: dict | None = None, draft: dict | None = None,
     ) -> tuple[list[int], list[list[int]]]:
         """Persist one LLM step atomically (messages and Displays together).
 
-        `adds`: the Telemetry tables the step's results bring into the conversation (add_to_scope). In the same
-        transaction they are appended to the Run's `added_tables` and ticked, both in the settings the Run recorded
-        and in its Cell's Draft (so the Draft still matches the Run), each scope kept `in_order`."""
+        `adds`: the Telemetry tables the step's results bring into the conversation (add_to_scope), appended to the
+        Run's `added_tables`. `settings` and `draft`, when given, replace the settings the Run recorded and its Cell's
+        Draft, in the same transaction."""
         ids: list[int] = []
         display_ids: list[list[int]] = []
         with closing(self._connect()) as con, con:
             if adds:
                 self._record_added(con, run_id, adds)
-                self._tick(con, run_id, adds, in_order)
+            if settings is not None:
+                con.execute("UPDATE runs SET settings=? WHERE id=?", (json.dumps(settings), run_id))
+            if draft is not None:
+                con.execute("UPDATE cells SET draft=? WHERE id=(SELECT cell_id FROM runs WHERE id=?)",
+                            (json.dumps(draft), run_id))
             for message, displays in items:
                 mid = con.execute("INSERT INTO run_messages(run_id, body) VALUES (?,?)",
                                   (run_id, json.dumps(message))).lastrowid or 0
@@ -375,21 +379,6 @@ class NotebookStore:
                         " VALUES (?,?,?,?,?)", (run_id, mid, kind, table, json.dumps(definition)))
                     display_ids[-1].append(int(cur.lastrowid or 0))
         return ids, display_ids
-
-    @staticmethod
-    def _tick(con: sqlite3.Connection, run_id: str, tables: Sequence[str],
-              in_order: Callable[[Iterable[str]], Sequence[str]]) -> None:
-        """Add `tables` to the `scope` of the Run's settings and of its Cell's Draft; nothing else in either changes."""
-        cell_id, settings, draft = con.execute(
-            "SELECT c.id, r.settings, c.draft FROM runs r JOIN cells c ON c.id = r.cell_id WHERE r.id=?",
-            (run_id,)).fetchone()
-
-        def ticked(stored: str) -> str:
-            values = json.loads(stored)
-            return json.dumps({**values, "scope": list(in_order({*(values.get("scope") or ()), *tables}))})
-
-        con.execute("UPDATE runs SET settings=? WHERE id=?", (ticked(settings), run_id))
-        con.execute("UPDATE cells SET draft=? WHERE id=?", (ticked(draft), cell_id))
 
     def save_trace(self, run_id: str, trace: dict, context_tokens: int | None) -> None:
         with closing(self._connect()) as con, con:

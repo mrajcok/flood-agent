@@ -12,7 +12,7 @@ Each AI and SQL Cell answers whether it is edited: whether its Draft differs fro
 Each Cell answers `cannot_run()`: why it cannot be Run (a plain, value-free reason), or None if it can.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from flood_agent import queries
@@ -232,11 +232,6 @@ def typed_cell(row: dict, default_model: str) -> Cell:
         return MarkdownCell(row["id"], row["notebook_id"], MarkdownDraft(
             draft.get("text", ""), bool(draft.get("send_to_ai")), tuple(draft.get("displays") or ())))
     raise ValueError(f"unknown Cell kind {row['kind']!r}")
-
-
-def with_ticked(stored: dict, tables: Sequence[str]) -> dict:
-    """An AI Cell's stored Draft, or the settings its Run recorded, with `tables` ticked too; nothing else changes."""
-    return {**stored, "scope": list(dict.fromkeys([*(stored.get("scope") or ()), *tables]))}
 
 
 # --- saving a Draft ---------------------------------------------------------------------------------------------

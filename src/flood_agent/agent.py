@@ -28,6 +28,7 @@ from flood_agent.notebook_store import NotebookStore
 from flood_agent.public_keys import PublicKeys
 from flood_agent.queries import QueryRunner
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.semantic_layer_scope import SemanticLayerScope
 from flood_agent.sql_cell_run import SqlCellRuns
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, TableReplacement
 from flood_agent.users import UserDatabases, user_databases
@@ -98,9 +99,10 @@ def build_parts(config: AgentConfig, user: str, semantic_layer: SemanticLayer, c
     )
     replacement = TableReplacement(tables, runner)
     sql_cells = SqlCellRuns(store, tables, replacement, runner, config.clock)
-    ai_cells = AiCellRuns(user, store, tables, semantic_layer, client_for, connection, started, config.choices.spec_of,
-                          config.max_llm_steps, config.max_failed_attempts, config.clock)
-    notebooks = Notebooks(store, tables, sql_cells, ai_cells, config.choices, semantic_layer)
+    scope = SemanticLayerScope(semantic_layer)
+    ai_cells = AiCellRuns(user, store, tables, semantic_layer, scope, client_for, connection, started,
+                          config.choices.spec_of, config.max_llm_steps, config.max_failed_attempts, config.clock)
+    notebooks = Notebooks(store, tables, sql_cells, ai_cells, config.choices, semantic_layer, scope)
     return Parts(databases, store, tables, replacement, sql_cells, ai_cells, notebooks, runner,
                  PublicKeys(databases.app_db, config.clock))
 

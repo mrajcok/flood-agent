@@ -48,6 +48,14 @@ class DisplayMade:
 
 
 @dataclass(frozen=True)
+class ScopeRequested:
+    """add_to_scope named a Telemetry table. The MCP server holds no Run, so `addition` is the Agent's to fill: the
+    message that adds the table to the conversation, or None if it is already in the Run's scope."""
+    table: str
+    addition: str | None = None
+
+
+@dataclass(frozen=True)
 class Failed:
     """`error` is value-free and safe for the LLM. The rest is internal (Trace only)."""
     error: str
@@ -64,12 +72,12 @@ class Stopped:
     executed_sql: str | None = None
 
 
-Outcome = ResultTableMade | Counted | TableDescribed | DisplayMade | Failed | Stopped
+Outcome = ResultTableMade | Counted | TableDescribed | DisplayMade | ScopeRequested | Failed | Stopped
 
 _INTERNAL = {"raw_error", "executed_sql", "raw_content", "sources"}
 _KINDS: dict[str, type] = {
     "result_table_made": ResultTableMade, "counted": Counted, "table_described": TableDescribed,
-    "display_made": DisplayMade, "failed": Failed, "stopped": Stopped,
+    "display_made": DisplayMade, "scope_requested": ScopeRequested, "failed": Failed, "stopped": Stopped,
 }
 _KIND_OF = {cls: kind for kind, cls in _KINDS.items()}
 
@@ -98,7 +106,7 @@ def decode(text: str) -> Outcome:
 _TYPES: dict[str, Any] = {
     "result_table": str, "columns": list, "row_count": int, "truncated_to": int, "note": str, "count": int,
     "name": str, "kind": str, "display": dict, "error": str, "raw_error": str, "executed_sql": str,
-    "raw_content": str, "sources": list,
+    "raw_content": str, "sources": list, "table": str, "addition": str,
 }
 
 
@@ -147,8 +155,13 @@ def from_query_result(result: dict) -> Outcome:
 
 def project(outcome: Outcome) -> str:
     """What the LLM is sent for this outcome: built field by field, never by deleting keys from a dict.
-    Same keys, order and serialisation as the Query Metadata the tools returned before the codec."""
+    JSON (the Query Metadata the tools returned before the codec: same keys, order and serialisation), except a
+    Semantic Layer addition, which is sent as the text it is."""
     match outcome:
+        case ScopeRequested(addition=str(addition)):
+            return addition
+        case ScopeRequested():
+            view = {"success": True, "note": f"{outcome.table} is already in scope; nothing was added."}
         case ResultTableMade():
             view: dict = {"success": True, "result_table": outcome.result_table, "columns": outcome.columns,
                           "row_count": outcome.row_count}

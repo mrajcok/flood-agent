@@ -10,6 +10,7 @@ from flood_agent.tool_outcome import (
     DisplayMade,
     Failed,
     ResultTableMade,
+    ScopeRequested,
     Stopped,
     TableDescribed,
     decode,
@@ -37,7 +38,9 @@ CASES = [
     (DisplayMade({"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", "data": {"name": "r1"}}}, note="cap"),
      '{"success": true, "display": {"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", '
      '"data": {"name": "r1"}}}, "note": "cap"}'),
-    (Failed("Only SELECT is allowed."), '{"success": false, "error": "Only SELECT is allowed."}'),
+    (ScopeRequested("flows"), '{"success": true, "note": "flows is already in scope; nothing was added."}'),
+    (ScopeRequested("flows", addition="[Semantic Layer: flows]\nflows:\n"), "[Semantic Layer: flows]\nflows:\n"),
+    (Failed("Only SELECT is allowed."),'{"success": false, "error": "Only SELECT is allowed."}'),
     (Failed("Bad.", raw_error="no such column: secret_ip", executed_sql="CREATE TABLE x AS SELECT 10.1.2.3"),
      '{"success": false, "error": "Bad."}'),
     (Stopped("Stopped by the user.", raw_error="interrupted"),

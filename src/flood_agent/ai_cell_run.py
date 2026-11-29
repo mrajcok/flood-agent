@@ -6,6 +6,10 @@ tool calls are run on the MCP server, and their outcomes become Result Tables, D
 reply the LLM was never sent are flagged. The loop ends with an answer, a give-up or step-limit notice, a stop (the
 user's, or the stream dropped), or a failure.
 
+The Run's Semantic Layer scope (`RunScope`) grows when the LLM calls add_to_scope: the call's result is the new table's
+part of the Semantic Layer, and the table counts as added (recorded with the Run, ticked in the Draft, in the Trace and
+on the page) once the step holding that result is saved.
+
 It records the Run in the NotebookStore (its messages, Displays and Trace) and its Result Tables in the Table
 Catalog against the Cell and Run.
 """
@@ -14,7 +18,7 @@ import asyncio
 import json
 import time
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 from mcp.types import TextContent
@@ -28,6 +32,7 @@ from flood_agent.events import (
     Event,
     FlagEvent,
     LlmCallStarted,
+    ScopeAdded,
     TextDelta,
     TraceEntry,
     TraceLive,
@@ -40,7 +45,17 @@ from flood_agent.mcp_connection import McpConnection
 from flood_agent.mcp_protocol import QUERY_TOOLS
 from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
 from flood_agent.semantic_layer import SemanticLayer
-from flood_agent.tool_outcome import Counted, DisplayMade, Failed, Outcome, ResultTableMade, Stopped, decode, project
+from flood_agent.tool_outcome import (
+    Counted,
+    DisplayMade,
+    Failed,
+    Outcome,
+    ResultTableMade,
+    ScopeRequested,
+    Stopped,
+    decode,
+    project,
+)
 from flood_agent.trace import TraceBuilder, context_tokens
 
 ClientFactory = Callable[[str], LLMClient]
@@ -89,6 +104,24 @@ class _LiveStep:
     open: bool = False  # started, and not yet saved to the history
 
 
+class RunScope:
+    """The Semantic Layer scope of the Run being produced: what the Cells above and the Cell's ticks put in it, plus
+    what add_to_scope adds as the Run goes."""
+
+    def __init__(self, inherited: tuple[str, ...], ticked: tuple[str, ...]):
+        """`ticked`: the tables ticked on the Cell that it does not inherit, added before its prompt."""
+        self.inherited, self.ticked = inherited, ticked
+        self._added: list[str] = []
+
+    @property
+    def tables(self) -> tuple[str, ...]:
+        """Every Telemetry table in scope now."""
+        return (*self.inherited, *self.ticked, *self._added)
+
+    def add(self, table: str) -> None:
+        self._added.append(table)
+
+
 @dataclass(frozen=True)
 class _ActiveRun:
     """The Run being produced, and what it runs with: its Cell and Run ids, its prompt, the Result Tables its
@@ -103,8 +136,7 @@ class _ActiveRun:
     model: str
     effort: str | None
     max_rows: int
-    inherited: tuple[str, ...]  # the Semantic Layer scope from the Cells above
-    adds: tuple[str, ...]  # the tables ticked on the Cell that it does not inherit: added before its prompt
+    scope: RunScope  # the one part that changes as the Run goes
 
 
 RUN_CRASHED = "The Run did not finish."  # a failed Run's reason when its task crashed without closing it
@@ -207,10 +239,9 @@ class AiCellRuns:
             return ai_cell_context.listed_result_tables(above, cell_id, run_id, self.tables.tables_of_run)
 
         queue = _RunQueue()
-        inherited = tuple(context.inherited)
-        adds = tuple(t for t in self.semantic_layer.in_order(settings.scope) if t not in context.inherited)
+        ticked = tuple(t for t in self.semantic_layer.in_order(settings.scope) if t not in context.inherited)
         active = _ActiveRun(run, prompt, prompt_tables, session_id, queue, settings.model, settings.effort,
-                            settings.max_rows, inherited, adds)
+                            settings.max_rows, RunScope(tuple(context.inherited), ticked))
         task = asyncio.create_task(self._produce(history, active))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -269,13 +300,28 @@ class AiCellRuns:
     def _record_addition(self, history: list[dict], active: _ActiveRun) -> dict | None:
         """Add the Run's new tables to the conversation as one user message holding their part of the Semantic Layer.
         Returns the Trace entry saying so, or None if the Run adds none."""
-        if not active.adds:
+        tables = active.scope.ticked
+        if not tables:
             return None
-        text = self.semantic_layer.addition(active.adds, active.inherited)
-        message = ai_cell_context.semantic_layer_note(active.adds, text)
-        self._record(history, active.cell_run, {"role": "user", "content": message}, active.adds)
-        return {"tables": list(active.adds), "labels": [self.semantic_layer.label(t) for t in active.adds],
-                "message": message}
+        message = self._addition_message(tables, active.scope.inherited)
+        self._record(history, active.cell_run, {"role": "user", "content": message}, tables)
+        return self._scope_entry(tables, message)
+
+    def _addition_message(self, tables: tuple[str, ...], in_scope: tuple[str, ...]) -> str:
+        """What a conversation with the tables `in_scope` is sent to add `tables`."""
+        return ai_cell_context.semantic_layer_note(tables, self.semantic_layer.addition(tables, in_scope))
+
+    def _scope_entry(self, tables: tuple[str, ...], message: str) -> dict:
+        """The `scope_added` Trace entry for tables that `message` added."""
+        return {"tables": list(tables), "labels": [self.semantic_layer.label(t) for t in tables], "message": message}
+
+    def _add_to_scope(self, scope: RunScope, asked: ScopeRequested) -> ScopeRequested:
+        """add_to_scope's outcome: a table not yet in the Run's scope joins it, with the message that adds it."""
+        if asked.table in scope.tables:
+            return asked
+        message = self._addition_message((asked.table,), scope.tables)
+        scope.add(asked.table)
+        return replace(asked, addition=message)
 
     async def _run_llm_steps(self, history: list[dict], active: _ActiveRun, addition: dict | None):
         """The one path a Run's LLM steps run through: `history` (already ending in the user's message, extended
@@ -388,6 +434,8 @@ class AiCellRuns:
             # The step's Display events in call order, sent once the step is saved (a Count Display needs its
             # id): (event, index in items of the message its Display is saved after).
             step_displays: list[tuple[DisplayEvent | CountEvent, int]] = []
+            # The tables add_to_scope added in this step, each with the message that did: they count once it is saved.
+            step_additions: list[tuple[str, str]] = []
             for c in calls:
                 call_started = time.monotonic()
                 content, args, executed_sql, failed, outcome = await self._run_tool(connection, c, trace, active)
@@ -398,6 +446,8 @@ class AiCellRuns:
                     trace.result_table(outcome.result_table, outcome.row_count, outcome.columns)
                 elif isinstance(outcome, DisplayMade):
                     displays, events = self._prepare_displays(outcome, trace)
+                elif isinstance(outcome, ScopeRequested) and outcome.addition is not None:
+                    step_additions.append((outcome.table, outcome.addition))
                 step_displays += [(e, len(items)) for e in events]
                 count = self._count_display(c.name, outcome, args)
                 if count:
@@ -405,7 +455,13 @@ class AiCellRuns:
                                                      "computed_at_ms": count.computed_at_ms}))
                     step_displays.append((count, len(items)))
                 items.append(({"role": "tool", "tool_call_id": c.id, "content": content}, displays))
-            _, display_ids = self._store.add_step(active.cell_run.run_id, items)
+            added = tuple(table for table, _ in step_additions)
+            _, display_ids = self._store.add_step(
+                active.cell_run.run_id, items, added, self.semantic_layer.in_order)
+            for table, message in step_additions:
+                trace.add("scope_added", **self._scope_entry((table,), message))
+            if added:
+                await queue.put(ScopeAdded(added))
             for event, index in step_displays:
                 if isinstance(event, CountEvent):
                     event.display_id = display_ids[index][-1]  # a call makes one Display: its count is the last
@@ -459,6 +515,8 @@ class AiCellRuns:
                     outcome = Failed(text[:500] or "The tool call was rejected.")
                 else:
                     outcome = decode(text)
+                if isinstance(outcome, ScopeRequested):
+                    outcome = self._add_to_scope(active.scope, outcome)
                 if isinstance(outcome, ResultTableMade) and c.name == "run_query":
                     try:
                         # Straight after the call returns, before any other await, so a Run stopped here

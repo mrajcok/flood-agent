@@ -1,13 +1,15 @@
 """Semantic Layer scope (ADR 0007), at the Notebook Run seam: what an AI Cell's Run sends the LLM for the tables
 ticked on it and those the Cells above added."""
 
+import json
 import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import ScriptedLLM, add_ai_cell, all_telemetry_values, latest_run
+from conftest import ScriptedLLM, add_ai_cell, all_telemetry_values, latest_run, tool_call
 
+from flood_agent.events import ScopeAdded, TraceLive
 from flood_agent.llm import TextChunk
 from flood_agent.semantic_layer import SemanticLayer
 
@@ -177,3 +179,115 @@ async def test_the_run_records_the_scope_and_the_trace_shows_what_was_added(agen
     [entry] = [e for e in record["trace"]["entries"] if e["kind"] == "scope_added"]
     assert entry["tables"] == ["diameter"] and entry["labels"] == ["Diameter"]
     assert entry["message"] == record["messages"][0]["content"]
+
+
+# --- add_to_scope -------------------------------------------------------------------------------------
+
+
+async def test_add_to_scope_returns_the_tables_section_and_the_metrics_now_complete(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="dns_metadata")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="q", scope=("flows",)))
+    result = llm.calls[1][-1]
+    assert result["role"] == "tool"
+    body = SemanticLayer(REAL).addition(["dns_metadata"], ["flows"])
+    assert result["content"] == f"[Semantic Layer: dns_metadata]\n{body}"
+    assert "flows_dns_join:" in result["content"] and "bits_per_second:" not in result["content"]
+    assert llm.calls[1][0] == llm.calls[0][0]  # the system prompt is unchanged
+
+
+def headings(messages) -> list[str]:
+    return [m["content"].split("\n")[0] for m in messages if m["role"] in ("user", "tool")]
+
+
+async def test_a_table_the_llm_adds_is_recorded_ticked_in_the_draft_and_inherited_below(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="flows")], [TextChunk("One.")], [TextChunk("Two.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    above = add_ai_cell(agent, nb, prompt="one", scope=("diameter",))
+    draft = agent.notebooks.cell(nb, above).draft
+    agent.notebooks.save_draft(nb, above, replace(draft, scope_manual=True))
+    below = add_ai_cell(agent, nb, prompt="two", scope=("flows",))
+    await run(agent, nb, above)
+
+    record = latest_run(agent, nb, above)
+    assert record["added_tables"] == ["diameter", "flows"]
+    assert record["settings"]["scope"] == ["flows", "diameter"]  # in the Semantic Layer's order
+    ticked = agent.notebooks.cell(nb, above)
+    assert ticked.draft.settings.scope == ("flows", "diameter")
+    assert ticked.draft.scope_manual and ticked.prompt == "one"  # the rest of the Draft is kept
+    assert not ticked.edited
+
+    assert agent.notebooks.inherited_scopes(nb)[below] == {"flows": 1, "diameter": 1}
+    await run(agent, nb, below)
+    assert headings(llm.calls[-1][1:]) == [
+        "[Semantic Layer: diameter]", "one", "[Semantic Layer: flows]", "two"]
+    assert latest_run(agent, nb, below)["added_tables"] == []
+
+
+async def test_the_trace_says_the_llm_added_a_table_to_scope(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="flows")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    events = await run(agent, nb, cell)
+    entries = latest_run(agent, nb, cell)["trace"]["entries"]
+    assert [e["kind"] for e in entries] == ["llm_step", "tool_call", "scope_added", "llm_step"]
+    added = entries[2]
+    assert added["tables"] == ["flows"] and added["labels"] == ["IPFIX"]
+    assert added["message"] == llm.calls[1][-1]["content"]
+    assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("flows",)]
+
+
+async def test_a_table_already_in_scope_adds_nothing(make_agent):
+    llm = ScriptedLLM(
+        [TextChunk("Above.")],
+        [tool_call("add_to_scope", "c1", table="flows"), tool_call("add_to_scope", "c2", table="diameter"),
+         tool_call("add_to_scope", "c3", table="dns_metadata"),
+         tool_call("add_to_scope", "c4", table="dns_metadata")],
+        [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
+    cell = add_ai_cell(agent, nb, prompt="two", scope=("diameter",))
+    events = await run(agent, nb, cell)
+    inherited, ticked, added, again = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
+    for result, table in ((inherited, "flows"), (ticked, "diameter"), (again, "dns_metadata")):
+        assert json.loads(result) == {"success": True, "note": f"{table} is already in scope; nothing was added."}
+    assert added.startswith("[Semantic Layer: dns_metadata]\n") and "flows_dns_join:" in added
+    assert latest_run(agent, nb, cell)["added_tables"] == ["diameter", "dns_metadata"]
+    assert agent.notebooks.cell(nb, cell).draft.settings.scope == ("dns_metadata", "diameter")
+    assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("dns_metadata",)]
+
+
+async def test_an_unknown_table_is_a_value_free_error_and_adds_nothing(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="172.30.41.7")], [TextChunk("Done.")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    await run(agent, nb, cell)
+    result = json.loads(llm.calls[1][-1]["content"])
+    assert result["success"] is False and "No such Telemetry table" in result["error"]
+    assert "172.30.41.7" not in result["error"]
+    record = latest_run(agent, nb, cell)
+    assert record["added_tables"] == [] and record["settings"]["scope"] == []
+    assert "scope_added" not in [e["kind"] for e in record["trace"]["entries"]]
+
+
+async def test_a_run_stopped_before_the_step_is_saved_adds_nothing(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", "c1", table="flows"),
+                       tool_call("run_count_query", "c2", sql="SELECT COUNT(*) FROM flows", title="n")])
+    agent = await make_agent(llm)
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="q")
+    events = []
+    async for event in agent.notebooks.run_cell(nb, cell):
+        events.append(event)
+        if isinstance(event, TraceLive) and event.entry["kind"] == "tool_call":  # added, but the step is not saved
+            agent.notebooks.stop_cell(nb, cell)
+    record = latest_run(agent, nb, cell)
+    assert record["status"] == "stopped"
+    assert record["added_tables"] == [] and record["settings"]["scope"] == []
+    assert agent.notebooks.cell(nb, cell).draft.settings.scope == ()
+    assert not [e for e in events if isinstance(e, ScopeAdded)]

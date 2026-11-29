@@ -71,10 +71,10 @@ async def test_result_table_lives_in_results_db_with_tool_chosen_name(make_agent
     assert tables == {"flows"}
 
 
-async def test_only_run_query_show_table_and_show_chart_are_llm_tools(make_agent):
+async def test_the_llm_tools_are_exactly_these(make_agent):
     llm = ScriptedLLM([TextChunk("hi")])
     await collect(await make_agent(llm), "hello")
-    assert sorted(llm.tools_seen_names) == ["describe_table", "run_count_query", "run_query", "show_chart", "show_table"]
+    assert sorted(llm.tools_seen_names) == ["add_to_scope", "describe_table", "run_count_query", "run_query", "show_chart", "show_table"]
 
 
 async def test_the_system_prompt_holds_the_shared_part_of_the_semantic_layer_and_the_now_function(make_agent):

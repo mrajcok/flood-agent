@@ -221,6 +221,7 @@ def test_an_ai_cell_cannot_reach_another_users_table_even_by_naming_that_user(al
         ("run_query", {"sql": "SELECT 1 AS a", "title": "t"}),
         ("run_count_query", {"sql": "SELECT COUNT(*) FROM flows", "title": "t"}),
         ("describe_table", {"name": "flows"}),
+        ("add_to_scope", {"table": "flows"}),
         ("show_table", {"result_table": "rt_x"}),
         ("show_chart", {"vega_lite_spec": {"mark": "bar", "data": {"name": "rt_x"}}}),
     ],

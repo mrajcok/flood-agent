@@ -1,0 +1,19 @@
+{# An AI Cell's Semantic Layer scope boxes: part of the cell (cell_ai.html, whose Alpine state they show), and the
+   answer to a scope request, swapped in for the boxes already there. `cell` comes from web.cell_view. #}
+<div class="scope-row" role="group" aria-label="Semantic layer"
+     {#- On its own it answers a scope request: the boxes the server ticked are the Cell's from now on. #}
+     {%- if scope_answer %} x-init="adopt({{ cell.scope | tojson | forceescape }})"{% endif %}>
+  <span>Semantic layer:</span>
+  {% for box in cell.scope_boxes %}
+  {% set added_by = cell.inherited.get(box.table) %}
+  <label class="scope-box"><input type="checkbox" value="{{ box.table }}"
+      {%- if added_by is not none or box.table in cell.scope %} checked{% endif %}
+      {%- if added_by is not none or cell.running %} disabled{% endif %}
+      :checked="'{{ box.table }}' in inherited || scope.includes('{{ box.table }}')"
+      :disabled="running || starting || '{{ box.table }}' in inherited"
+      @change="tick('{{ box.table }}', $el.checked)">
+    <span class="scope-label">{{ box.label }}</span>
+    <small x-show="'{{ box.table }}' in inherited" {% if added_by is none %}x-cloak{% endif %}
+           x-text="'{{ box.table }}' in inherited ? 'added by [' + inherited['{{ box.table }}'] + ']' : ''">{% if added_by is not none %}added by [{{ added_by }}]{% endif %}</small></label>
+  {% endfor %}
+</div>

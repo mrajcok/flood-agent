@@ -3,8 +3,10 @@
 It renders as separate pieces, so that a table's own part can be sent apart from what every table shares: the shared
 part (`shared_part`), which is in the system prompt, and what adds tables to a conversation (`addition`): a section per
 table (`table_section`) and the metrics (`metrics_section`), each of which knows the tables it reads
-(`metric_tables`). A table's `label` and `keywords` are the page's alone and are in none of them."""
+(`metric_tables`). A table's `label` and `keywords` are in none of them, so the LLM is never sent them: `matching` finds
+the tables a prompt's words call for."""
 
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +104,11 @@ class Keyword:
     word: str
     whole_word: bool = False
 
+    def in_text(self, text: str) -> bool:
+        """Whether `text` has this word at the start of a word (letters, digits and underscores), ignoring case."""
+        end = r"(?!\w)" if self.whole_word else ""
+        return re.search(rf"(?<!\w){re.escape(self.word)}{end}", text, re.IGNORECASE) is not None
+
 
 def _keyword(table: str, entry) -> Keyword:
     """A `keywords:` entry: a word, or {word: ..., whole_word: true}."""
@@ -171,6 +178,10 @@ class SemanticLayer:
         if not isinstance(entries, list):
             raise _bad_keywords(table)
         return tuple(_keyword(table, entry) for entry in entries)
+
+    def matching(self, text: str) -> tuple[str, ...]:
+        """The tables with a keyword in `text` (a prompt), in the order described."""
+        return tuple(t for t in self.table_names() if any(k.in_text(text) for k in self.keywords(t)))
 
     def restricted_columns(self) -> dict[str, tuple[str, ...]]:
         """Each Telemetry Database table described here, with its Restricted Columns, in the order described."""

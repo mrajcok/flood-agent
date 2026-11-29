@@ -76,6 +76,12 @@ def semantic_layer_note(tables: Sequence[str], addition: str) -> str:
     return f"{SEMANTIC_LAYER_LABEL.format(', '.join(tables))}\n{addition}"
 
 
+def sources_above(above: list[tuple[str, str]], tables_of_run: "Callable[[str, str], list[Table]]") -> set[str]:
+    """The Telemetry tables (folded names) behind the live Result Tables of the Cells above (their current Runs,
+    `above`). A table whose sources are not known adds none."""
+    return {source for c, r in above for t in tables_of_run(c, r) for source in t.sources or ()}
+
+
 def listed_result_tables(
     above: list[tuple[str, str]], cell_id: str, run_id: str, tables_of_run: "Callable[[str, str], list[Table]]",
 ) -> "list[Table]":

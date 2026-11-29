@@ -402,10 +402,11 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             return ai_view(space, cell, shown.run, starting, shown.stale, shown.inherited)
         return sql_view(space, cell, shown.run, starting, shown.stale)
 
-    def cell_html(space: UserSpace, notebook_id: str, cell_id: str, template: str, starting: bool = False) -> str:
+    def cell_html(space: UserSpace, notebook_id: str, cell_id: str, template: str, starting: bool = False,
+                  **context) -> str:
         shown = space.notebooks.page_cell(notebook_id, cell_id)
         return TEMPLATES.get_template(template).render(
-            cell=cell_view(space, shown, starting), notebook_id=notebook_id, **model_picker())
+            cell=cell_view(space, shown, starting), notebook_id=notebook_id, **model_picker(), **context)
 
     def posted_draft(layer: SemanticLayer, cell: AiCell | SqlCell, form: DraftForm) -> AiDraft | SqlDraft:
         """The typed Draft an AI or SQL Cell's form posted (422 for a model, Effort, row cap, table or command it
@@ -539,6 +540,16 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if isinstance(cell, MarkdownCell):
             raise HTTPException(422, "a Markdown Cell's Draft is saved as Markdown")
         space.notebooks.save_draft(notebook_id, cell_id, posted_draft(space.semantic_layer, cell, form))
+
+    @app.post("/n/{notebook_id}/cells/{cell_id}/scope", response_class=HTMLResponse)
+    def auto_tick_scope(space: Space, notebook_id: str, cell_id: str, prompt: str = Form("")):
+        """While an AI Cell's prompt is edited: save it, tick the Semantic Layer scope boxes it calls for, and return
+        the boxes. 409, saving nothing, while the Cell runs."""
+        try:
+            space.notebooks.auto_tick(notebook_id, cell_id, prompt)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return cell_html(space, notebook_id, cell_id, "scope_row.html", scope_answer=True)
 
     @app.post("/n/{notebook_id}/cells/{cell_id}/markdown", status_code=204)
     def save_markdown(space: Space, notebook_id: str, cell_id: str, text: str = Form(""), send_to_ai: str = Form("")):

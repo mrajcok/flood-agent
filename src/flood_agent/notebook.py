@@ -16,6 +16,7 @@ from flood_agent.ai_cell_run import AiCellRuns
 from flood_agent.catalog import Catalog, canonical
 from flood_agent.cell import (
     AiCell,
+    AiDraft,
     AiRunSettings,
     CannotRun,
     Cell,
@@ -36,7 +37,9 @@ from flood_agent.model_choices import ModelChoices
 from flood_agent.notebook_store import COUNT_KIND as COUNT_KIND  # re-exported: the web layer does not import storage
 from flood_agent.notebook_store import NotebookStore
 from flood_agent.queries import split_limit
+from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.sql_cell_run import SqlCellRuns
+from flood_agent.table_sources import fold
 
 
 class UnknownNotebook(KeyError):
@@ -88,12 +91,13 @@ class NotebookPage:
 
 class Notebooks:
     def __init__(self, store: NotebookStore, tables: Catalog, sql_cells: SqlCellRuns, ai_cells: AiCellRuns,
-                 choices: ModelChoices):
+                 choices: ModelChoices, semantic_layer: SemanticLayer):
         self._store = store
         self._tables = tables
         self._sql_cells = sql_cells
         self._ai_cells = ai_cells
         self._choices = choices
+        self._semantic_layer = semantic_layer
         self._running: dict[str, str] = {}  # notebook id -> the Cell running in it now
 
     # --- Notebooks ----------------------------------------------------------------------------------------------
@@ -182,6 +186,7 @@ class Notebooks:
         end; returns its id. It starts with `draft` if given, else with the settings last Run for its kind: an AI
         Cell with that model and Effort if the model can still be used here (else the default model), a SQL Cell
         with that row cap and `sql` (Open as SQL Cell), whose final `LIMIT n`, if any, becomes the row cap instead.
+        An AI Cell not given a `draft` has the scope boxes ticked that its place calls for (see `auto_tick`).
         ValueError for an unknown kind or a Draft of another kind."""
         starting = self._starting_draft(kind, sql, draft)
         cells = self._known_notebook(notebook_id)
@@ -193,7 +198,10 @@ class Notebooks:
             after, before = None, cells[0]["id"] if cells else None
         else:
             after = None
-        return self._store.add_cell(notebook_id, kind, starting.stored(), after, before)
+        cell_id = self._store.add_cell(notebook_id, kind, starting.stored(), after, before)
+        if draft is None and isinstance(starting, AiDraft):
+            save_draft(self._store, cell_id, self._ticked(notebook_id, cell_id, starting))
+        return cell_id
 
     def _starting_draft(self, kind: str, sql: str, draft: Draft | None) -> Draft:
         """`draft` if it is of `kind`, else the Draft a new Cell of `kind` starts with. ValueError for an unknown
@@ -221,6 +229,28 @@ class Notebooks:
         ValueError if the Draft is not of the Cell's kind."""
         self._row(notebook_id, cell_id)
         save_draft(self._store, cell_id, draft)
+
+    def auto_tick(self, notebook_id: str, cell_id: str, prompt: str) -> None:
+        """For a prompt the user is editing: save it in the AI Cell's Draft, ticking the Semantic Layer scope boxes it
+        and the Cells above call for. Ticks are only added: for the tables with a keyword in the prompt and those
+        behind the live Result Tables of the Cells above, less the ones the Cell inherits (those are locked, and not
+        its own). None are added once the user has changed a box by hand. ValueError if it is not an AI Cell;
+        `NotebookBusy` while it runs."""
+        cell = self._typed(self._idle_cell(notebook_id, cell_id))
+        if not isinstance(cell, AiCell):
+            raise ValueError("only an AI Cell has a Semantic Layer scope")
+        save_draft(self._store, cell_id, self._ticked(notebook_id, cell_id, replace(cell.draft, prompt=prompt)))
+
+    def _ticked(self, notebook_id: str, cell_id: str, draft: AiDraft) -> AiDraft:
+        """`draft`, for the AI Cell `cell_id` where it is now, with the boxes `auto_tick` describes ticked too."""
+        if draft.scope_manual:
+            return draft
+        context = ai_cell_context.context_above(self._store.cells(notebook_id), cell_id)
+        sources = ai_cell_context.sources_above(context.above, self._tables.tables_of_run)
+        layer = self._semantic_layer
+        called_for = {*layer.matching(draft.prompt), *(t for t in layer.table_names() if fold(t) in sources)}
+        scope = layer.in_order({*draft.settings.scope, *(called_for - context.inherited.keys())})
+        return replace(draft, settings=replace(draft.settings, scope=scope))
 
     def copy_cell(self, notebook_id: str, cell_id: str) -> str:
         """Insert a copy of a Cell's Draft just below it and return its id. The copy has no Run."""

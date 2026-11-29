@@ -1,5 +1,4 @@
-"""The AI Cell context: what an AI Cell is sent from the Cells above it, the Semantic Layer scope it inherits from
-them, and which AI Cells are Stale.
+"""The AI Cell context: what an AI Cell is sent from the Cells above it, and which AI Cells are Stale.
 
 Pure over cell data (the dicts `NotebookStore.cells` returns, in order, each with its Draft and latest Run): no
 store, no LLM. Messages are built from what each Cell ran, never from Drafts (ADR 0007); a SQL Cell's message is
@@ -35,19 +34,22 @@ class AICellContext:
     messages: list[dict]  # from the Cells above, in order
     above: list[tuple[str, str]]  # (cell id, run id) of each AI Cell above that has run
     fingerprint: str  # of `messages`; stored with the Run to detect Stale
-    inherited: dict[str, int]  # the Semantic Layer scope inherited from above (see `inherited_scope`)
 
 
 def fingerprint(messages: list[dict]) -> str:
     return hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
 
 
+def cells_above(cells: list[dict], cell_id: str) -> list[dict]:
+    """The Cells above the Cell `cell_id` (all of them if it is not among `cells`)."""
+    return cells[: next((i for i, c in enumerate(cells) if c["id"] == cell_id), len(cells))]
+
+
 def context_above(cells: list[dict], cell_id: str) -> AICellContext:
     """What the AI Cell `cell_id` is sent from the Cells above it."""
     messages: list[dict] = []
     above: list[tuple[str, str]] = []
-    cells = cells[: next((i for i, c in enumerate(cells) if c["id"] == cell_id), len(cells))]
-    for other in cells:
+    for other in cells_above(cells, cell_id):
         if other["kind"] == MARKDOWN:
             text = other["draft"].get("text", "").strip()
             if other["draft"].get("send_to_ai") and (text or other["draft"].get("displays")):
@@ -55,18 +57,7 @@ def context_above(cells: list[dict], cell_id: str) -> AICellContext:
         elif other["run"]:
             messages += what_ran(other["run"])
             above.append((other["id"], other["run"]["id"]))
-    return AICellContext(messages, above, fingerprint(messages), inherited_scope(cells))
-
-
-def inherited_scope(above: list[dict]) -> dict[str, int]:
-    """The Semantic Layer scope a Cell inherits from the Cells `above` it: each table that the current Run of one of
-    those AI Cells added, with the run number of the first (topmost) Cell that did. Drafts add nothing."""
-    inherited: dict[str, int] = {}
-    for cell in above:
-        if cell["kind"] == AI and cell["run"]:
-            for table in cell["run"]["added_tables"]:
-                inherited.setdefault(table, cell["run"]["number"])
-    return inherited
+    return AICellContext(messages, above, fingerprint(messages))
 
 
 def semantic_layer_note(tables: Sequence[str], addition: str) -> str:

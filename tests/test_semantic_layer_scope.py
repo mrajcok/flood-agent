@@ -1,5 +1,5 @@
-"""Semantic Layer scope (ADR 0007), at the Notebook Run seam: what an AI Cell's Run sends the LLM for the tables
-ticked on it and those the Cells above added."""
+"""Semantic Layer scope (ADR 0007): the scope module's rules, then, at the Notebook Run seam, what an AI Cell's Run
+sends the LLM for the tables ticked on it and those the Cells above added."""
 
 import json
 import shutil
@@ -18,11 +18,116 @@ from conftest import (
     tool_call,
 )
 
+from flood_agent.cell_kinds import AI, MARKDOWN, SQL
 from flood_agent.events import CountEvent, ScopeAdded, TraceLive
 from flood_agent.llm import TextChunk
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.semantic_layer_scope import SemanticLayerScope
+from flood_agent.tool_outcome import AlreadyInScope, ScopeRequested, TableAdded
 
 REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
+
+
+# --- the scope module -----------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def scopes() -> SemanticLayerScope:
+    return SemanticLayerScope(SemanticLayer(REAL))
+
+
+def ran(number: int, *added: str, kind: str = AI, ticked: tuple[str, ...] = ()) -> dict:
+    """A stored Cell whose current Run added `added`, with `ticked` ticked in its Draft."""
+    return {"kind": kind, "draft": {"scope": list(ticked)}, "run": {"number": number, "added_tables": list(added)}}
+
+
+def drafted(*ticked: str) -> dict:
+    """A stored AI Cell that has never run."""
+    return {"kind": AI, "draft": {"scope": list(ticked)}, "run": None}
+
+
+def test_a_cell_inherits_what_the_current_runs_of_the_ai_cells_above_added(scopes):
+    above = [
+        ran(1, "flows", ticked=("flows", "diameter")),  # its Draft's new tick is not inherited
+        drafted("dns_metadata"),
+        {"kind": MARKDOWN, "draft": {"text": "note"}, "run": None},
+        ran(2, kind=SQL),
+    ]
+    assert scopes.at_cell(above).inherited == {"flows": 1}
+    assert scopes.at_cell([]).inherited == {}
+
+
+def test_a_table_added_by_two_cells_above_is_inherited_from_the_topmost(scopes):
+    above = [ran(5, "flows"), ran(2, "diameter", "flows")]
+    assert scopes.at_cell(above).inherited == {"flows": 5, "diameter": 2}
+
+
+def test_a_cells_own_ticks_are_those_it_does_not_inherit(scopes):
+    at = scopes.at_cell([ran(1, "flows")], ("diameter", "flows", "dns_metadata"))
+    assert at.own == ("diameter", "dns_metadata")
+
+
+def part(*tables: str, in_scope: tuple[str, ...] = ()) -> str:
+    """The message that adds `tables` to a conversation with the tables `in_scope`."""
+    body = SemanticLayer(REAL).addition(tables, in_scope)
+    return f"[Semantic Layer: {', '.join(tables)}]\n{body}"
+
+
+@pytest.mark.parametrize(("above", "ticked"), [([], ()), ([ran(1, "flows")], ("flows",))])
+def test_a_run_that_ticks_nothing_new_has_no_opening_addition(scopes, above, ticked):
+    assert scopes.start_run(above, ticked).opening_addition() is None
+
+
+def test_the_opening_addition_repeats_no_inherited_table_and_its_trace_entry_names_tables_and_labels(scopes):
+    run = scopes.start_run([ran(1, "flows")], ("flows", "dns_metadata", "diameter"))
+    addition = run.opening_addition()
+    assert addition is not None
+    assert addition.tables == ("dns_metadata", "diameter")
+    assert addition.message == part("dns_metadata", "diameter", in_scope=("flows",))
+    assert addition.trace_entry == {
+        "tables": ["dns_metadata", "diameter"], "labels": ["DNS metadata", "Diameter"], "message": addition.message}
+    assert run.tables == ("flows", "dns_metadata", "diameter") == run.queryable
+
+
+def test_add_to_scope_on_a_table_inherited_ticked_or_already_added_adds_nothing(scopes):
+    run = scopes.start_run([ran(1, "flows")], ("diameter",))
+    run.answer(ScopeRequested("dns_metadata"))
+    for table in ("flows", "diameter", "dns_metadata"):
+        assert run.answer(ScopeRequested(table)) == AlreadyInScope(table)
+    assert run.tables == ("flows", "diameter", "dns_metadata")
+    assert [a.tables for a in run.step_additions] == [("dns_metadata",)]
+
+
+def test_an_addition_brings_the_metrics_complete_only_now(scopes):
+    run = scopes.start_run([], ("flows",))
+    opening = run.opening_addition()
+    assert opening and "bits_per_second:" in opening.message and "flows_dns_join:" not in opening.message
+    answer = run.answer(ScopeRequested("dns_metadata"))
+    assert isinstance(answer, TableAdded)
+    assert answer.message == part("dns_metadata", in_scope=("flows",))
+    assert "flows_dns_join:" in answer.message and "bits_per_second:" not in answer.message
+    [added] = run.step_additions
+    assert added.trace_entry == {"tables": ["dns_metadata"], "labels": ["DNS metadata"], "message": answer.message}
+
+
+def test_a_table_added_in_a_step_cannot_be_queried_until_the_next_step_starts(scopes):
+    run = scopes.start_run([ran(1, "flows")], ("diameter",))
+    run.start_step()
+    run.answer(ScopeRequested("dns_metadata"))
+    assert run.queryable == ("flows", "diameter")
+    assert run.adding == ("dns_metadata",)
+    assert run.tables == ("flows", "diameter", "dns_metadata")
+    run.start_step()
+    assert run.queryable == run.tables == ("flows", "diameter", "dns_metadata")
+    assert run.adding == () and run.step_additions == ()
+
+
+def test_adding_ticks_keeps_the_rest_of_the_stored_settings_and_repeats_no_table(scopes):
+    stored = {"prompt": "q", "scope": ["diameter"], "scope_manual": True}
+    assert scopes.with_ticks(stored, ("flows", "diameter")) == {
+        "prompt": "q", "scope": ["diameter", "flows"], "scope_manual": True}
+    assert scopes.with_ticks({"model": "m"}, ("flows",)) == {"model": "m", "scope": ["flows"]}
+    assert stored["scope"] == ["diameter"]
 
 
 @pytest.fixture
@@ -80,13 +185,6 @@ async def test_the_ticked_tables_are_sent_as_one_message_just_before_the_prompt(
     ]
 
 
-async def test_nothing_ticked_sends_no_addition(agent_and_llm):
-    agent, llm = agent_and_llm
-    nb = agent.notebooks.create_notebook()
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="hello"))
-    assert llm.calls[0][1:] == [{"role": "user", "content": "hello"}]
-
-
 async def test_a_cell_below_gets_the_addition_from_history_and_repeats_no_inherited_table(agent_and_llm):
     agent, llm = agent_and_llm
     nb = agent.notebooks.create_notebook()
@@ -99,24 +197,6 @@ async def test_a_cell_below_gets_the_addition_from_history_and_repeats_no_inheri
     assert third[:1] == first and len(third) == 2
     assert third[1].startswith("[Semantic Layer: diameter]\n")
     assert llm.calls[2][-2:] == [{"role": "user", "content": third[1]}, {"role": "user", "content": "three"}]
-
-
-async def test_only_what_the_cells_above_added_in_their_current_runs_is_inherited(agent_and_llm):
-    agent, llm = agent_and_llm
-    nb = agent.notebooks.create_notebook()
-    above = add_ai_cell(agent, nb, prompt="one", scope=("flows",))
-    below = add_ai_cell(agent, nb, prompt="two", scope=("flows",))
-    await run(agent, nb, below)  # before the Cell above has run: it adds flows itself
-    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == ["[Semantic Layer: flows]", "two"]
-    await run(agent, nb, above)
-    set_scope(agent, nb, above)  # a Draft is not inherited from: the Run still has flows
-    await run(agent, nb, below)
-    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == [
-        "[Semantic Layer: flows]", "one", "Answer 2.", "two"]
-    await run(agent, nb, above)  # now its current Run adds nothing
-    await run(agent, nb, below)
-    assert [m["content"].split("\n")[0] for m in llm.calls[-1][1:]] == [
-        "one", "Answer 4.", "[Semantic Layer: flows]", "two"]
 
 
 async def test_changing_a_cells_scope_and_rerunning_it_makes_the_cells_below_stale(agent_and_llm):
@@ -182,19 +262,6 @@ async def test_the_run_records_the_scope_and_the_trace_shows_what_was_added(agen
 # --- add_to_scope -------------------------------------------------------------------------------------
 
 
-async def test_add_to_scope_returns_the_tables_part_and_the_metrics_now_complete(make_agent):
-    llm = ScriptedLLM([tool_call("add_to_scope", table="dns_metadata")], [TextChunk("Done.")])
-    agent = await make_agent(llm)
-    nb = agent.notebooks.create_notebook()
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="q", scope=("flows",)))
-    result = llm.calls[1][-1]
-    assert result["role"] == "tool"
-    body = SemanticLayer(REAL).addition(["dns_metadata"], ["flows"])
-    assert result["content"] == f"[Semantic Layer: dns_metadata]\n{body}"
-    assert "flows_dns_join:" in result["content"] and "bits_per_second:" not in result["content"]
-    assert llm.calls[1][0] == llm.calls[0][0]  # the system prompt is unchanged
-
-
 def headings(messages) -> list[str]:
     return [m["content"].split("\n")[0] for m in messages if m["role"] in ("user", "tool")]
 
@@ -238,22 +305,12 @@ async def test_the_trace_says_the_llm_added_a_table_to_scope(make_agent):
     assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("flows",)]
 
 
-async def test_a_table_already_in_scope_adds_nothing(make_agent):
-    llm = ScriptedLLM(
-        [TextChunk("Above.")],
-        [tool_call("add_to_scope", "c1", table="flows"), tool_call("add_to_scope", "c2", table="diameter"),
-         tool_call("add_to_scope", "c3", table="dns_metadata"),
-         tool_call("add_to_scope", "c4", table="dns_metadata")],
-        [TextChunk("Done.")])
+async def test_a_runs_added_tables_its_ordered_draft_scope_and_the_scope_added_event_agree(make_agent):
+    llm = ScriptedLLM([tool_call("add_to_scope", table="dns_metadata")], [TextChunk("Done.")])
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    await run(agent, nb, add_ai_cell(agent, nb, prompt="one", scope=("flows",)))
-    cell = add_ai_cell(agent, nb, prompt="two", scope=("diameter",))
+    cell = add_ai_cell(agent, nb, prompt="q", scope=("diameter",))
     events = await run(agent, nb, cell)
-    inherited, ticked, added, again = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
-    for result, table in ((inherited, "flows"), (ticked, "diameter"), (again, "dns_metadata")):
-        assert json.loads(result) == {"success": True, "note": f"{table} is already in scope; nothing was added."}
-    assert added.startswith("[Semantic Layer: dns_metadata]\n") and "flows_dns_join:" in added
     assert latest_run(agent, nb, cell)["added_tables"] == ["diameter", "dns_metadata"]
     assert agent.notebooks.cell(nb, cell).draft.settings.scope == ("dns_metadata", "diameter")
     assert [e.tables for e in events if isinstance(e, ScopeAdded)] == [("dns_metadata",)]

@@ -302,6 +302,7 @@ class Agent:
             users=self.config.users,
             query_timeout_s=self.config.query_timeout_s,
             chart_row_cap=self.config.chart_row_cap,
+            telemetry_tables=tuple(self.semantic_layer.table_names()),
             restricted_columns_by_table=self.semantic_layer.restricted_columns(),
             fixed_now_ms=self.config.fixed_now_ms,
         )

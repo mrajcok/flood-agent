@@ -3,17 +3,25 @@
 `SemanticLayerScope` answers what a Cell inherits from the Cells above it and which of its ticks are its own, adds
 ticks to stored settings, and starts the `RunScope` of a Run: what is in scope as the Run goes, what its current step
 may query, and what each addition brings (an `Addition`: the new tables' sections and the metrics complete only now,
-under the AI Cell context's label) with its `scope_added` Trace entry.
+under the AI Cell context's label) with its `scope_added` Trace entry. `telemetry_table` is the one check of whether
+a name is a Telemetry table.
 
-Pure over stored cell data (the dicts `NotebookStore.cells` returns): no store, no LLM, no MCP server."""
+Pure over stored cell data (the dicts `NotebookStore.cells` returns): no store, no LLM, no MCP connection."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from flood_agent import ai_cell_context
 from flood_agent.cell_kinds import AI
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.table_sources import fold
 from flood_agent.tool_outcome import AlreadyInScope, ScopeAnswer, ScopeRequested, TableAdded
+
+
+def telemetry_table(name: str, tables: Iterable[str]) -> str | None:
+    """Whether `name` is a Telemetry table, one of the `tables` the Semantic Layer describes: its name as described
+    there, or None. Names compare as SQLite compares them."""
+    return next((table for table in tables if fold(table) == fold(name)), None)
 
 
 @dataclass(frozen=True)

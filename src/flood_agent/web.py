@@ -53,6 +53,7 @@ from flood_agent.notebook import COUNT_KIND, NotebookBusy, PageCell, TablesChoic
 from flood_agent.public_keys import KeyRefused, parse_public_key
 from flood_agent.queries import InvalidSort, QueryFailed, QueryRejected
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.semantic_layer_scope import telemetry_table
 from flood_agent.show_commands import SHOW_COMMANDS
 from flood_agent.sign_in import SignInConfig
 from flood_agent.table_replacement import RefreshInProgress
@@ -417,10 +418,12 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                 raise HTTPException(422, f"unknown command {form.command!r}")
             return SqlDraft(form.sql, SqlRunSettings(max_rows, form.command), form.table.strip())
         chosen = model_choice(form.model)
-        unknown = set(form.scope) - set(layer.table_names())
+        ticked = {name: telemetry_table(name, layer.table_names()) for name in form.scope}
+        unknown = [name for name, table in ticked.items() if table is None]
         if unknown:
             raise HTTPException(422, f"unknown table {min(unknown)!r}")
-        settings = AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows, tuple(form.scope))
+        scope = tuple(table for table in ticked.values() if table is not None)
+        settings = AiRunSettings(chosen, effort_choice(chosen, form.effort), max_rows, scope)
         return AiDraft(form.prompt, settings, bool(form.scope_manual))
 
     def new_notebook(space: UserSpace) -> str:

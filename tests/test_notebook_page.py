@@ -81,7 +81,7 @@ def test_running_a_cell_streams_the_answer_and_its_footer_shows_the_run(build_ag
     client = web_client(build_agent(llm))
     nb, cell = new_notebook(client)
 
-    started, stream, done = run_cell(client, nb, cell)
+    started, stream, done = run_cell(client, nb, cell, scope=("flows",))
 
     assert f"/n/{nb}/cells/{cell}/stream" in started and "[*]" in started
     assert "event: live-step" in stream and "LLM call 1" in stream
@@ -188,11 +188,11 @@ def test_a_notebook_survives_a_restart_with_its_answer_display_and_sidebar_entry
 
 def test_a_cell_run_after_a_restart_is_sent_the_cells_above(build_agent, web_client):
     client = web_client(build_agent(ScriptedLLM(*table_script())))
-    nb, _, _ = ask(client, "first question")
+    nb, _, _ = ask(client, "first question", scope="flows")
 
     second = ScriptedLLM([TextChunk("ok")])
     restarted = web_client(build_agent(second))
-    ask(restarted, "second question", nb)
+    ask(restarted, "second question", nb, scope="flows")
     sent = second.all_sent_text()
     assert "first question" in sent and "second question" in sent
 

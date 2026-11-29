@@ -162,7 +162,7 @@ def test_trace_content_is_html_escaped(build_agent, web_client):
     sql = "SELECT '<script>alert(1)</script>' AS x FROM flows"
     llm = ScriptedLLM([tool_call("run_query", sql=sql, title="t")], [TextChunk("<b>hi</b>")])
     client = web_client(build_agent(llm))
-    nb, _, body = ask(client, "q")
+    nb, _, body = ask(client, "q", scope="flows")
     page = client.get(f"/n/{nb}").text
     for text in (body, page):
         assert "<script>alert(1)</script>" not in text
@@ -206,7 +206,7 @@ def test_an_unchanged_system_prompt_is_not_reported_as_changed(build_agent, web_
     client = web_client(
         build_agent(ScriptedLLM([tool_call("run_count_query", sql="SELECT COUNT(*) FROM flows", title="T")], [TextChunk("n")]))
     )
-    nb, _, _ = ask(client, "how many")
+    nb, _, _ = ask(client, "how many", scope="flows")
     page = client.get(f"/n/{nb}").text
     assert "changed" not in page.split('<details class="trace-part"')[1]
 

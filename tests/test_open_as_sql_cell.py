@@ -39,6 +39,7 @@ def test_open_as_sql_cell_inserts_a_runnable_cell_below_the_ai_cell(live_page, b
     expect(page).to_have_url(re.compile(r"/n/\w+$"))
     ai = page.locator(".cellblock.ai")
     ai.get_by_label("Prompt").fill("go")
+    ai.get_by_label("flows", exact=True).check()
     ai.get_by_role("button", name="Run").click()
     expect(ai.locator(".reply")).to_contain_text("Done.")
     calls = len(llm.calls)

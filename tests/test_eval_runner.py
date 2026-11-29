@@ -261,7 +261,7 @@ async def test_a_question_with_a_sql_cell_above_sends_what_the_cell_ran(telemetr
 
 
 async def test_only_ticked_markdown_and_a_show_cell_reach_the_question(telemetry_db, semantic_layer_path, tmp_path):
-    q = Question(id="q", question="How many?", sql=GOOD, above=[
+    q = Question(id="q", question="How many flows?", sql=GOOD, above=[
         {"kind": "markdown", "text": "TICKED-NOTE", "send_to_ai": True},
         {"kind": "markdown", "text": "UNTICKED-NOTE", "send_to_ai": False},
         {"kind": "show", "command": "DESCRIBE TABLE", "table": "flows"},

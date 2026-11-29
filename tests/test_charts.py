@@ -202,7 +202,7 @@ async def test_table_and_chart_displays_come_in_order(make_agent):
 
 async def test_no_telemetry_value_reaches_the_llm_with_charts(make_agent, telemetry_db):
     llm = chart_script(chart_spec, "SELECT sip, etime, SUM(bytes) AS total_bytes FROM flows GROUP BY sip, etime")
-    await collect(await make_agent(llm), "chart")
+    await collect(await make_agent(llm), "chart", scope=("flows",))
     values = {v for v in all_telemetry_values(telemetry_db) if len(v) >= 4}
     for call in llm.calls:
         for m in call:

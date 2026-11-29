@@ -105,7 +105,7 @@ async def test_no_telemetry_value_ever_reaches_the_llm(make_agent, telemetry_db)
     ]
     values = {v for v in all_telemetry_values(telemetry_db) if len(v) >= 4}
     for llm in scripts:
-        await collect(await make_agent(llm), "anything")
+        await collect(await make_agent(llm), "anything", scope=("flows",))
         # Everything the Agent put into the notebook (system prompt, tool
         # results) must be value-free. Assistant messages are the LLM's own words.
         for call in llm.calls:

@@ -92,7 +92,7 @@ async def test_failed_llm_step_keeps_history_valid_surfaces_error_and_saves_trac
     llm = ScriptedLLM([tool_call("run_query", "c1", sql=SQL, title="t")], boom)
     agent = await make_agent(llm)
     nb = agent.notebooks.create_notebook()
-    events = await collect(agent, "q", nb)
+    events = await collect(agent, "q", nb, scope=("flows",))
 
     assert "upstream exploded" in text_of(events)
     assert any(isinstance(e, TurnError) for e in events) and isinstance(events[-1], TurnEnd)
@@ -144,7 +144,7 @@ async def test_steps_exhausted_tells_the_user_and_saves_the_trace(make_agent):
     )
     agent = await make_agent(llm, max_llm_steps=2)
     nb = agent.notebooks.create_notebook()
-    events = await collect(agent, "q", nb)
+    events = await collect(agent, "q", nb, scope=("flows",))
     assert ai_cell_run.STEP_LIMIT_MESSAGE in text_of(events)
     assert any(isinstance(e, TraceReady) for e in events) and isinstance(events[-1], TurnEnd)
     saved = run_of(agent, nb)["messages"]
@@ -169,7 +169,7 @@ async def test_one_mcp_server_serves_several_runs_across_two_notebooks(build_age
         for _ in range(2):
             for _nb in (agent.notebooks.create_notebook(), agent.notebooks.create_notebook()):
                 llm.steps = script().steps
-                events = await collect(agent, "q", _nb)
+                events = await collect(agent, "q", _nb, scope=("flows",))
                 assert isinstance(events[-1], TurnEnd)
                 assert mcp_children() == [server]
     finally:

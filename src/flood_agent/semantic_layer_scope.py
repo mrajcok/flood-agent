@@ -24,8 +24,8 @@ if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
 
 
 def telemetry_table(name: str, tables: Iterable[str]) -> str | None:
-    """Whether `name` is a Telemetry table, one of the `tables` the Semantic Layer describes: its name as described
-    there, or None. Names compare as SQLite compares them."""
+    """The canonical name of the Telemetry table `name`: its spelling among the `tables` the Semantic Layer
+    describes, or None if it is none of them. Names compare as SQLite compares them."""
     return next((table for table in tables if fold(table) == fold(name)), None)
 
 
@@ -41,7 +41,7 @@ class CellScope:
 
 @dataclass(frozen=True)
 class Addition:
-    """Tables joining a conversation: the `message` that sends the LLM their part of the Semantic Layer, and the
+    """Tables joining the scope in an AI Cell's Run: the `message` that sends the LLM their part of the Semantic Layer, and the
     `scope_added` Trace entry saying so ({"tables", "labels", "message"})."""
 
     tables: tuple[str, ...]
@@ -71,12 +71,14 @@ class RunScope:
 
     @property
     def step_additions(self) -> tuple[Addition, ...]:
-        """What the current step added, in order."""
+        """The `Addition`s add_to_scope has made in the current step, in order, each with its message and Trace
+        entry."""
         return tuple(self._added[self._read :])
 
     @property
-    def adding(self) -> tuple[str, ...]:
-        """The tables the current step added, which its queries may not yet read."""
+    def step_tables(self) -> tuple[str, ...]:
+        """The names of the tables in `step_additions`: in `tables` already, but not `queryable` until the next step
+        starts."""
         return tuple(t for a in self.step_additions for t in a.tables)
 
     def start_step(self) -> None:
@@ -98,7 +100,7 @@ class RunScope:
         return (*self._inherited, *self._own, *(t for a in added for t in a.tables))
 
     def _addition(self, tables: tuple[str, ...], in_scope: tuple[str, ...]) -> Addition:
-        """What a conversation with the tables `in_scope` is sent to add `tables`."""
+        """The addition of `tables` to a scope that holds the tables `in_scope`."""
         message = ai_cell_context.semantic_layer_note(tables, self._layer.addition(tables, in_scope))
         labels = [self._layer.label(t) for t in tables]
         return Addition(tables, message, {"tables": list(tables), "labels": labels, "message": message})

@@ -216,8 +216,8 @@ class AiCellRuns:
 
     def _start(self, cell: AiCell) -> tuple[asyncio.Task, _RunQueue, Callable[[], None]]:
         notebook_id, cell_id, prompt, settings = cell.notebook_id, cell.id, cell.prompt, cell.run_settings
-        cells = self._store.cells(notebook_id)
-        context = ai_cell_context.context_above(cells, cell_id)
+        cells_above = ai_cell_context.cells_above(self._store.cells(notebook_id), cell_id)
+        context = ai_cell_context.context_above(cells_above, cell_id)
         history, above, fingerprint = context.messages, context.above, context.fingerprint
         run_id = self._store.start_run(cell_id, prompt, settings.stored(), fingerprint)
         run = CellRun(cell_id, run_id)
@@ -227,7 +227,7 @@ class AiCellRuns:
             return ai_cell_context.listed_result_tables(above, cell_id, run_id, self.tables.tables_of_run)
 
         queue = _RunQueue()
-        scope = self._scope.start_run(ai_cell_context.cells_above(cells, cell_id), settings.scope)
+        scope = self._scope.start_run(cells_above, settings.scope)
         active = _ActiveRun(run, prompt, prompt_tables, session_id, queue, settings.model, settings.effort,
                             settings.max_rows, scope)
         task = asyncio.create_task(self._produce(history, active))
@@ -424,7 +424,7 @@ class AiCellRuns:
                                                      "computed_at_ms": count.computed_at_ms}))
                     step_displays.append((count, len(items)))
                 items.append(({"role": "tool", "tool_call_id": c.id, "content": content}, displays))
-            added = active.scope.adding  # what add_to_scope added in this step: it counts once the step is saved
+            added = active.scope.step_tables  # what add_to_scope added in this step: it counts once the step is saved
             _, display_ids = self._save_step(active.cell_run, items, added)
             for addition in active.scope.step_additions:
                 trace.add("scope_added", **addition.trace_entry)
@@ -487,7 +487,7 @@ class AiCellRuns:
                 args = parsed
                 try:
                     result = await connection.call_tool(
-                        c.name, args, self._user, active.max_rows, active.scope.queryable, active.scope.adding)
+                        c.name, args, self._user, active.max_rows, active.scope.queryable, active.scope.step_tables)
                 except Exception as e:  # a broken tool call must not corrupt or abort the Run
                     trace.add("tool_error", name=c.name, detail=f"{type(_unwrap(e)).__name__}: {_unwrap(e)}")
                     return project(Failed("The tool failed to run. Try again.")), args, None, 1, None

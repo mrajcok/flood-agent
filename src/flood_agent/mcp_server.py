@@ -54,7 +54,7 @@ class ServerSettings:
     users: tuple[str, ...]
     query_timeout_s: float
     chart_row_cap: int
-    telemetry_tables: tuple[str, ...] = ()  # the Telemetry tables the Semantic Layer describes, which add_to_scope adds
+    telemetry_tables: tuple[str, ...]  # the Telemetry tables the Semantic Layer describes, which add_to_scope adds
     # Each Telemetry Database table mapped to its Restricted Columns, static, from the Semantic Layer
     restricted_columns_by_table: dict[str, tuple[str, ...]] = field(default_factory=dict)
     fixed_now_ms: int | None = None  # pins SQL now() (evals); None is the wall clock

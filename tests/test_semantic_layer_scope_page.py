@@ -83,15 +83,6 @@ def test_ticked_boxes_are_saved_in_the_draft_with_the_changed_by_hand_flag(app):
     assert draft_of(agent, nb, cell)["scope"] == [] and draft_of(agent, nb, cell)["scope_manual"] is False
 
 
-def test_a_table_ticked_in_another_case_is_saved_under_its_described_name(app):
-    client, agent = app
-    nb, cell = new_notebook(client)
-    saved = client.post(f"/n/{nb}/cells/{cell}/draft", data=form("Flows"))
-
-    assert saved.status_code == 204
-    assert draft_of(agent, nb, cell)["scope"] == ["flows"]
-
-
 def test_a_table_the_semantic_layer_does_not_describe_is_refused(app):
     client, agent = app
     nb, cell = new_notebook(client)

@@ -40,7 +40,6 @@ from flood_agent.queries import split_limit
 from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.semantic_layer_scope import SemanticLayerScope
 from flood_agent.sql_cell_run import SqlCellRuns
-from flood_agent.table_sources import fold
 
 
 class UnknownNotebook(KeyError):
@@ -250,10 +249,8 @@ class Notebooks:
 
     def auto_tick(self, notebook_id: str, cell_id: str, prompt: str) -> None:
         """For a prompt the user is editing: save it in the AI Cell's Draft, ticking the Semantic Layer scope boxes it
-        and the Cells above call for. Ticks are only added: for the tables with a keyword in the prompt and those
-        behind the live Result Tables of the Cells above, less the ones the Cell inherits (those are locked, and not
-        its own). None are added once the user has changed a box by hand. ValueError if it is not an AI Cell;
-        `NotebookBusy` while it runs."""
+        and the Cells above call for (`SemanticLayerScope.suggested_ticks`). Ticks are only added, and none once the
+        user has changed a box by hand. ValueError if it is not an AI Cell; `NotebookBusy` while it runs."""
         cell = self._typed(self._idle_cell(notebook_id, cell_id))
         if not isinstance(cell, AiCell):
             raise ValueError("only an AI Cell has a Semantic Layer scope")
@@ -263,13 +260,9 @@ class Notebooks:
         """`draft`, for the AI Cell `cell_id` where it is now, with the boxes `auto_tick` describes ticked too."""
         if draft.scope_manual:
             return draft
-        cells = self._store.cells(notebook_id)
-        context = ai_cell_context.context_above(cells, cell_id)
-        sources = ai_cell_context.sources_above(context.above, self._tables.tables_of_run)
-        layer = self._semantic_layer
-        called_for = {*layer.matching(draft.prompt), *(t for t in layer.table_names() if fold(t) in sources)}
-        own = self._scope.at_cell(ai_cell_context.cells_above(cells, cell_id), tuple(called_for)).own
-        settings = replace(draft.settings, scope=(*draft.settings.scope, *own))
+        above = ai_cell_context.cells_above(self._store.cells(notebook_id), cell_id)
+        suggested = self._scope.suggested_ticks(draft.prompt, above, self._tables.tables_of_run)
+        settings = replace(draft.settings, scope=(*draft.settings.scope, *suggested))
         return replace(draft, settings=self._in_order(settings))
 
     def copy_cell(self, notebook_id: str, cell_id: str) -> str:

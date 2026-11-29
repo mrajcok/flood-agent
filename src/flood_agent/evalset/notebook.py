@@ -53,9 +53,10 @@ async def add_cells_above(user: UserSpace, notebook_id: str, above: list[dict] |
 
 
 async def run_ai_cell(user: UserSpace, notebook_id: str, prompt: str, max_rows: int) -> tuple[str, AsyncIterator[Event]]:
-    """Add an AI Cell at the end of the notebook, with the default model and the Semantic Layer scope the matcher
-    picks from the prompt, and start running it: (its id, its events)."""
+    """Add an AI Cell at the end of the notebook, with the default model, type `prompt` into it as the page does, so
+    that auto-tick picks its Semantic Layer scope, and start running it: (its id, its events)."""
     notebooks = user.notebooks
-    settings = AiRunSettings(user.config.choices.default_model, None, max_rows, user.semantic_layer.matching(prompt))
-    cell_id = notebooks.add_cell(notebook_id, AI, draft=AiDraft(prompt, settings))
+    settings = AiRunSettings(user.config.choices.default_model, None, max_rows)
+    cell_id = notebooks.add_cell(notebook_id, AI, draft=AiDraft("", settings))
+    notebooks.auto_tick(notebook_id, cell_id, prompt)
     return cell_id, notebooks.run_cell(notebook_id, cell_id)

@@ -1,19 +1,25 @@
 """Semantic Layer scope (ADR 0007): the Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been sent.
 
-`SemanticLayerScope` answers what a Cell inherits from the Cells above it and which of its ticks are its own, adds
-ticks to stored settings, and starts the `RunScope` of a Run: what is in scope as the Run goes, what its current step
-may query, and what each addition brings (an `Addition`: the new tables' sections and the metrics complete only now,
-under the AI Cell context's label) with its `scope_added` Trace entry.
+`SemanticLayerScope` answers what a Cell inherits from the Cells above it, which of its ticks are its own and what
+auto-tick suggests, adds ticks to stored settings, and starts the `RunScope` of a Run: what is in scope as the Run
+goes, what its current step may query, and what each addition brings (an `Addition`: the new tables' sections and the
+metrics complete only now, under the AI Cell context's label) with its `scope_added` Trace entry.
 
-Pure over stored cell data (the dicts `NotebookStore.cells` returns): no store, no LLM, no MCP server."""
+Pure over stored cell data (the dicts `NotebookStore.cells` returns): no store, no LLM, no MCP server. The Table
+Catalog's lookup of a Run's tables is passed in."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from flood_agent import ai_cell_context
 from flood_agent.cell_kinds import AI
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.table_sources import fold
 from flood_agent.tool_outcome import AlreadyInScope, ScopeAnswer, ScopeRequested, TableAdded
+
+if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
+    from flood_agent.catalog import Table
 
 
 @dataclass(frozen=True)
@@ -105,6 +111,18 @@ class SemanticLayerScope:
                 for table in cell["run"]["added_tables"]:
                     inherited.setdefault(table, cell["run"]["number"])
         return CellScope(inherited, tuple(t for t in ticked if t not in inherited))
+
+    def suggested_ticks(self, prompt: str, above: Sequence[dict],
+                        tables_of_run: "Callable[[str, str], list[Table]]") -> tuple[str, ...]:
+        """The tables auto-tick suggests for a Cell with `prompt` and the stored Cells `above` it, in the Semantic
+        Layer's order: those with a keyword in the prompt and those behind the live Result Tables of the current Runs
+        above, less those it inherits. A Result Table whose sources are not known suggests nothing.
+        `tables_of_run(cell_id, run_id)` looks up a Run's live tables."""
+        keyed = self._layer.matching(prompt)
+        sources = {source for c in above if c["run"]
+                   for t in tables_of_run(c["id"], c["run"]["id"]) for source in t.sources or ()}
+        called_for = [t for t in self._layer.table_names() if t in keyed or fold(t) in sources]
+        return self.at_cell(above, called_for).own
 
     @staticmethod
     def with_ticks(stored: dict, tables: Sequence[str]) -> dict:

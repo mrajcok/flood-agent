@@ -5,12 +5,14 @@ import sqlite3
 import threading
 from contextlib import closing
 
+import pytest
 from conftest import DAY, Clock, ScriptedLLM, last_tool_result, run_of, tables_in, tool_call
 from conftest import ask as run_in_notebook
 
 from flood_agent.llm import TextChunk
 
 HOUR = 3_600_000
+EXPIRED = "A table this query reads has expired or been deleted. Ask again to regenerate it."
 RECENT = "SELECT sip, etime FROM flows WHERE etime > now() - 1500 ORDER BY etime"  # 2 rows at 1700000003000, 1 later
 
 
@@ -118,6 +120,29 @@ def test_the_stored_query_is_checked_like_an_llm_query(build_agent, web_client, 
 
     assert r.status_code == 422 and "SELECT" in r.json()["detail"]
     assert rows(client, name)["total"] == 2
+
+
+@pytest.mark.parametrize("stored, detail", [
+    (None, EXPIRED),  # the query as it was, reading a table that has since expired
+    ("SELECT * FROM pragma_table_info('flows')", "Access to a table or column was denied."),  # a forbidden action
+])
+def test_a_refused_refresh_says_a_table_has_expired_only_when_one_has(build_agent, web_client, stored, detail):
+    first = "SELECT dport FROM flows"
+    client, agent, clock, _, names = ask(build_agent, web_client, first, lambda name: f"SELECT dport FROM {name}")
+    source, name = sorted(names, key=lambda n: "flows" not in agent.tables[n].sql)
+    if stored:
+        with closing(sqlite3.connect(agent.tables.path)) as con, con:
+            con.execute("UPDATE result_tables SET sql=?", (stored,))
+    else:
+        clock.ms += HOUR
+        assert refresh(client, name).status_code == 200  # restarts its retention, so it outlives its source
+        clock.ms += DAY - HOUR + 1
+        assert source not in agent.tables.names()
+
+    r = refresh(client, name)
+
+    assert r.status_code == 422 and r.json()["detail"] == detail
+    assert rows(client, name)["total"] == 3
 
 
 def test_a_second_refresh_while_one_runs_is_a_conflict(build_agent, web_client, monkeypatch):

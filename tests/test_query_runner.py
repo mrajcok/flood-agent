@@ -39,6 +39,63 @@ def test_a_query_ended_by_the_stop_flag_is_a_stop(query_runner):
     assert runner.count(slow, stop=stop) == Stopped(raw_error="interrupted")
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT bytes FROM flows",  # not the count form
+    "SELECT COUNT(*) FROM flows GROUP BY dport",  # more than one row
+    "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport",  # no row
+    "SELECT COUNT(*), 1 FROM flows",  # two columns
+    "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT 'a'",  # one row, not an integer
+    "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT -1",  # a negative one
+])
+def test_a_count_of_the_wrong_shape_says_so(query_runner, sql):
+    failed = query_runner().count(sql)
+    assert isinstance(failed, Failed) and failed.kind == "wrong_count_shape"
+
+
+@pytest.mark.parametrize("operation", [
+    lambda runner: runner.run("SELECT * FROM nope", max_rows=10),
+    lambda runner: runner.run("SELECT * FROM nope", max_rows=10, scope=("flows",)),
+    lambda runner: runner.count("SELECT COUNT(*) FROM nope"),
+    lambda runner: runner.count("SELECT COUNT(*) FROM nope", scope=("flows",)),
+])
+def test_a_missing_table_is_a_table_gone(query_runner, operation):
+    failed = operation(query_runner())
+    assert isinstance(failed, Failed) and failed.kind == "table_gone"
+
+
+@pytest.mark.parametrize("scope", [None, ("flows",)])
+def test_reading_a_result_table_that_is_no_longer_readable_is_a_table_gone(query_runner, scope):
+    readable: set[str] = set()
+    runner = query_runner(readable)
+    name = table_made(runner.run("SELECT dport FROM flows", max_rows=10)).result_table
+
+    for failed in (runner.run(f"SELECT dport FROM {name}", max_rows=10, scope=scope),
+                   runner.count(f"SELECT COUNT(dport) FROM {name}", scope=scope)):
+        assert isinstance(failed, Failed) and failed.kind == "table_gone"
+        assert failed.error == queries.ACCESS_DENIED
+
+
+@pytest.mark.parametrize("operation", [
+    lambda runner: runner.run("SELECT * FROM pragma_table_info('flows')", max_rows=10),  # the authorizer forbids it
+    lambda runner: runner.count("SELECT COUNT(*) FROM pragma_table_info('flows')"),
+    lambda runner: runner.run("DROP TABLE flows", max_rows=10),  # rejected
+    lambda runner: runner.count("SELECT COUNT(*) FROM flows; DROP TABLE flows"),
+    lambda runner: runner.run("SELECT * FROM flows", max_rows=10, scope=()),  # scope refusal
+    lambda runner: runner.count("SELECT COUNT(*) FROM flows", scope=()),
+    lambda runner: runner.run("SELECT no_such_column FROM flows", max_rows=10),
+])
+def test_any_other_failure_is_of_no_particular_kind(query_runner, operation):
+    failed = operation(query_runner())
+    assert isinstance(failed, Failed) and failed.kind == "other"
+
+
+def test_a_timeout_is_of_no_particular_kind(query_runner):
+    runner = query_runner(timeout_s=0)
+    slow = "SELECT COUNT(*) FROM " + ", ".join(f"flows t{i}" for i in range(15))  # 3**15 rows
+    for failed in (runner.run(slow, max_rows=10), runner.count(slow)):
+        assert isinstance(failed, Failed) and failed.kind == "other" and "time limit" in failed.error
+
+
 @pytest.mark.parametrize("operation", [
     lambda runner: runner.run("SELECT 1", max_rows=10),
     lambda runner: runner.count("SELECT COUNT(*) FROM flows"),

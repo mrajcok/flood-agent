@@ -230,9 +230,8 @@ class SqlCellRuns:
         def failure(outcome: Failed | Stopped) -> _Outcome:
             if isinstance(outcome, Stopped):
                 return _Stopped()
-            raw = outcome.raw_error or outcome.error
-            log.warning("SQL Cell %s failed: %s", owner.cell_id, raw)
-            return _Failed(outcome.error, raw)
+            log.warning("SQL Cell %s failed: %s", owner.cell_id, outcome.full_error)
+            return _Failed(outcome.error, outcome.full_error)
 
         if queries.looks_like_count(sql):
             match self.runner.count(sql, stop):

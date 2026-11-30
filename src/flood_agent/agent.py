@@ -181,7 +181,7 @@ class UserSpace:
     def _refresh_error(what: str, failure: Failed | Stopped) -> str:
         """Log a failed Refresh query and return the plain message to show: the sanitised error the LLM path
         uses, or, for a table that has expired or been deleted since, that in words."""
-        log.warning("refresh of %s failed: %s", what, failure.raw_error or failure.error)
+        log.warning("refresh of %s failed: %s", what, failure.full_error)
         if isinstance(failure, Failed) and failure.kind == "table_gone":
             return "A table this query reads has expired or been deleted. Ask again to regenerate it."
         return failure.error

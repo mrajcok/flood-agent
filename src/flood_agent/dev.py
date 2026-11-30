@@ -1,8 +1,4 @@
-"""Run the app and restart it whenever its files change: uv run flood-agent-dev
-
-Watches the package (code, templates, static files, Canned Prompts, defaults), the
-Semantic Layer file and .env. Settings come from the same places as `python -m flood_agent`.
-"""
+"""Run the app and restart it whenever its files change: uv run flood-agent-dev"""
 
 import logging
 import os
@@ -15,7 +11,6 @@ from flood_agent.config import Settings
 
 
 def watched_paths(semantic_layer: Path, package_dir: Path = Path(__file__).parent) -> list[Path]:
-    """The package directory plus the Semantic Layer and .env files, where they exist."""
     return [package_dir] + [p for p in (semantic_layer, Path(".env")) if p.exists()]
 
 

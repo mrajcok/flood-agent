@@ -1,5 +1,3 @@
-"""The Notebook page's endpoints for SQL Cells: add, run, stream, show, Draft."""
-
 import re
 
 from conftest import ScriptedLLM

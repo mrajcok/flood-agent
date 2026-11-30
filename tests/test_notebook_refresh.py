@@ -1,6 +1,3 @@
-"""Refresh in notebooks: never a Run. AI Cell tables and Count Displays refresh, SQL Cell outputs have no
-refresh control, and a refresh leaves every Run and the context sent to cells below unchanged."""
-
 import re
 
 from conftest import Clock, ScriptedLLM, add_ai_cell, add_sql_cell, latest_run, tool_call

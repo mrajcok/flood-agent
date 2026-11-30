@@ -1,20 +1,6 @@
-"""Smoke check that prompt caching works against the real OpenRouter API, through a notebook with two AI Cells.
-
-    export OPENROUTER_API_KEY=...   # real, paid calls
-    uv run python -m flood_agent.evalset.smoke_caching [--model anthropic/claude-sonnet-5.5]
-
-AI Cell 1 asks one golden question that needs a tool call, so it makes two LLM steps seconds
-apart. Step 2 re-sends step 1's prompt, so a working cache shows cache-write tokens on step 1 and
-cached (read) tokens on step 2. AI Cell 2 (`--question2`) then runs in the same notebook: every cell of a
-notebook shares the session id `notebook-<id>`, and its first request must start, byte for byte, with AI
-Cell 1's last request, so it reads the cache AI Cell 1 wrote. The script prints each step's usage as the app
-parsed it, the raw usage object the provider sent, and the caching fields the request carried, then a verdict
-for each of the two checks.
-
-Costs a few cents (four calls). Exit status: 0 working, 1 not working, 2 inconclusive or setup error.
-Never part of CI or default pytest; the verdict logic and the harness are tested offline against a simulated
-provider (tests/test_smoke_caching.py).
-"""
+"""Smoke check, against the real OpenRouter API, that prompt caching works within an AI Cell and across the AI Cells
+of one notebook (ADR 0007). Real, paid calls: never part of CI or default pytest; the verdict logic is tested offline
+(tests/test_smoke_caching.py). Exit status: 0 working, 1 not working, 2 inconclusive or setup error."""
 
 import argparse
 import asyncio
@@ -196,7 +182,6 @@ class _Tee(httpx.AsyncBaseTransport):
 
 
 class _Recorder:
-    """Wraps the real client; records each step's parsed UsageChunk."""
 
     def __init__(self, inner: OpenRouterClient):
         self.inner, self.usages = inner, []

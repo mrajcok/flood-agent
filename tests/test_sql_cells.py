@@ -1,7 +1,5 @@
-"""SQL Cells: run without the LLM, counts, running again, Stop, errors, and what an AI Cell below is sent.
-
-Driven through the Notebook module (`run_cell`, `stop_cell`), mostly on an Agent that was never started: a SQL Cell
-needs no MCP server. The tests with an AI Cell below start the Agent."""
+"""Driven through the Notebook module, mostly on an Agent that was never started: a SQL Cell needs no MCP server. The
+tests with an AI Cell below start the Agent."""
 
 import asyncio
 import contextlib
@@ -35,7 +33,6 @@ SLOW = ("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x 
 
 
 async def run(agent, notebook_id, cell_id):
-    """Run a Cell through the Notebook module."""
     return [ev async for ev in agent.notebooks.run_cell(notebook_id, cell_id)]
 
 

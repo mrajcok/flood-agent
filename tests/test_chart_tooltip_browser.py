@@ -1,5 +1,3 @@
-"""Hovering a chart mark shows a tooltip with the mark's encoded fields."""
-
 import re
 
 from conftest import ScriptedLLM, last_tool_result, tool_call

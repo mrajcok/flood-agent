@@ -35,7 +35,6 @@ class UserDatabases:
 
 
 def user_databases(users_dir: Path, name: str) -> UserDatabases:
-    """User `name`'s databases under the per-User data directory."""
     return UserDatabases(users_dir / name / "app.db", users_dir / name / "results.db")
 
 

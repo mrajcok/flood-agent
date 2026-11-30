@@ -1,5 +1,3 @@
-"""A table Display's Download: straight away for an unrestricted table, through a dialog for a Restricted Table."""
-
 import re
 from urllib.parse import urljoin
 

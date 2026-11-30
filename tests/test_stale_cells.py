@@ -1,5 +1,3 @@
-"""Stale AI Cells: an AI Cell is stale when the context it would be sent now differs from the one its Run was sent."""
-
 from dataclasses import replace
 
 from conftest import ScriptedLLM, add_ai_cell, add_markdown_cell, latest_run, tool_call

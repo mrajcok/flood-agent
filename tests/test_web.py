@@ -1,5 +1,3 @@
-"""Thin smoke test of the HTTP/SSE adapter over the Agent's notebook cell stream."""
-
 import pytest
 from conftest import (
     ScriptedLLM,

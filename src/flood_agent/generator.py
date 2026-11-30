@@ -66,7 +66,7 @@ def _flow(sip, dip, sport, dport, proto, flags, circuit, etime, dur, nbytes, pkt
     return (sip, dip, sport, dport, proto, flags, circuit, etime - dur, etime, nbytes, pkts)
 
 
-# DNS Response Records. Provisional codes until production confirms them: flags 3 (+8 authoritative),
+# DNS Response Records. Provisional codes, unconfirmed against production (#250): flags 3 (+8 authoritative),
 # rsection N (answer) / T (authority) / D (additional).
 ZONES = ["example.com", "example.net", "example.org", "test"]
 HOST_WORDS = ["www", "mail", "api", "cdn", "app", "static", "img", "login", "shop", "news", "blog", "dev",
@@ -90,12 +90,10 @@ def _randomise_case(rng, name):
 
 
 def _response_head(sip, dip, proto, sport, dport, tid, flags, question, qtype):
-    """The 13 fields every DNS Response Record row of one response repeats."""
     return (sip, dip, proto, sport, dport, tid, "R", 0, 0, flags, question, qtype, 1)
 
 
 def _dns_response_rows(rng, name, qtype, sip, dip, proto, sport, dport, etime):
-    """The DNS Response Record rows of one response."""
     zone = name.split(".", 1)[1]
     case = _randomise_case if rng.random() < 0.1 else (lambda _r, n: n)
     question = case(rng, name)

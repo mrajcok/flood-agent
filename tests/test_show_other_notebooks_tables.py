@@ -1,7 +1,3 @@
-"""Showing another notebook's live Result Table (ADR 0003), at the HTTP seam.
-
-The Display is saved with the cell that shows it; the table stays owned by the cell that created it."""
-
 import re
 
 import pytest

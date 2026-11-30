@@ -1,5 +1,3 @@
-"""Cell operations in a real browser: add, move, copy and delete, with stale dots following."""
-
 import re
 
 from conftest import ScriptedLLM, add_below

@@ -1,5 +1,3 @@
-"""Each "Generated SQL" in a Trace has an Explain button that shows its Query Plan in a dialog, without the LLM."""
-
 import pytest
 from conftest import ScriptedLLM, tool_call
 from playwright.sync_api import expect

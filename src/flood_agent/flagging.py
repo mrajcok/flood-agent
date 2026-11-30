@@ -1,36 +1,4 @@
-"""Hallucinated-value flagging: a server-side backstop for the "never state data values" rule.
-
-The LLM never sees telemetry, so any IP address or large number in its reply that it was not
-given is a probable invention. `find_unseen` scans reply text for two token kinds and returns
-those absent from the allowed context (the text the LLM was actually sent).
-
-Tokens
-- IP: dotted IPv4, each octet 0-255, not glued to a word character or other dotted digits
-  (so `v1.2.3.4` and `1.2.3.4.5` are ignored). A CIDR suffix is ignored; only the address counts.
-- IPv6: full, `::`-compressed and IPv4-embedded forms that `ipaddress` accepts (so `12:30:45` is
-  not one). A `/len` suffix is ignored. Compared in normal form (compressed, lower case), and an
-  IPv4-mapped `::ffff:a.b.c.d` equals `a.b.c.d`.
-- Number: digits optionally with thousands commas and a decimal part, optionally followed by a
-  magnitude suffix (K/M/G/T glued to the number, with an optional unit such as B, bps, pps, MiB,
-  or spaced from it only when a unit follows; or the words thousand/million/billion/trillion). Its value (suffix applied) must be >= LARGE_NUMBER. Numbers
-  are compared by value, so `1,000,000`, `1000000` and `1M` are the same number.
-- Domain: two or more dot-separated labels whose last label is in the bundled IANA TLD list
-  (`tlds.txt`). A two-label token ending in a common file extension (`agent.py`) is skipped; three
-  or more labels are always checked. Compared ignoring case and a trailing dot. A domain passes if
-  it, or a name beneath it (so it is a parent of a seen name), appears in the allowed context; an
-  unseen subdomain of a seen name is flagged. There is no allowlist of well-known domains.
-
-Allowed context: every number and IP found anywhere in the texts passed in (no minimum size, no
-word-boundary rules, so digits inside identifiers such as `rt_1700000000111` count too). Bare
-numbers followed by a suffix are allowed both as written (`3`) and with the suffix applied (`3e9`).
-
-Known gaps (by design, this is a heuristic): IPs with leading zeros (`010.001.002.003`), IPv6 with a zone (`fe80::1%eth0`),
-IPs or numbers split across words/spaces/markup, numbers spelled out in words ("four million"),
-values below LARGE_NUMBER (counts, ports, years), 4-part version strings with octets <= 255
-(`1.2.3.4`) which are indistinguishable from IPs, arithmetic the LLM did itself (a sum or a
-`window_end - 3600000` it states but never wrote in SQL), and values it copied from tool output
-it was legitimately sent are never flagged (that is the point).
-"""
+"""Flags values in a reply that the LLM was never sent, as probable inventions (ADR 0010)."""
 
 import ipaddress
 import re

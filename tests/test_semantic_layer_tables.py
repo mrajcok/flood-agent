@@ -1,5 +1,3 @@
-"""The Semantic Layer is ready for more than one Telemetry table."""
-
 from pathlib import Path
 
 import pytest

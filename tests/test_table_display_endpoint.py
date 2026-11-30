@@ -1,6 +1,3 @@
-"""GET /api/tables/{name}/display: a Saved or Result Table as the chat's table Display, for the Tables
-dialog's viewer (HTTP seam). Plain HTTP for the web page, never an MCP tool."""
-
 from conftest import DAY, ScriptedLLM
 from test_result_table_settings import shown_table
 from test_show_tables import two_notebooks_with_tables
@@ -16,7 +13,7 @@ def test_a_saved_or_result_table_is_shown_as_the_chats_table_display(build_agent
         assert f'data-rows-url="/api/results/{name}/rows"' in r.text
         assert f'data-psv-url="/api/results/{name}/psv"' in r.text
         assert f'data-settings-url="/api/results/{name}/settings"' in r.text
-        assert client.get(f"/api/results/{name}/rows").status_code == 200  # the Display's rows load
+        assert client.get(f"/api/results/{name}/rows").status_code == 200
 
 
 def test_telemetry_lookup_and_unknown_tables_are_not_found(build_agent, web_client):

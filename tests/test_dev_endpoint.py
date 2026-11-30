@@ -1,5 +1,3 @@
-"""The dev-only endpoint and button that shift the Telemetry Database's timestamps to now."""
-
 import sqlite3
 
 from conftest import ScriptedLLM

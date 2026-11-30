@@ -1,5 +1,3 @@
-"""SQL Cell helpers: a table's columns for click-to-insert, and the hint for a keyword column (HTTP seam)."""
-
 import pytest
 from conftest import ScriptedLLM, table_made
 
@@ -27,7 +25,7 @@ def test_a_result_tables_columns_are_listed_and_a_keyword_or_odd_name_is_quoted(
     client = web_client(agent)
     sql = 'SELECT dport AS "analyze", dport AS "my col", dport AS "select", dport AS ok FROM flows'
     made = table_made(agent.queries.run(sql, 10))
-    agent.tables.register_for(CellRun("c", "r"), made.result_table, columns=made.columns)
+    agent.tables.register_for(CellRun("c", "r"), made.result_table, columns=made.columns, sql="SELECT 1", max_rows=1)
     cols = {c["name"]: c["insert"] for c in client.get(f"/api/tables/{made.result_table}/columns").json()["columns"]}
     assert cols == {"analyze": '"analyze"', "my col": '"my col"', "select": '"select"', "ok": "ok"}
 

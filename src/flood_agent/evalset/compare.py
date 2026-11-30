@@ -1,19 +1,4 @@
-"""Result Table comparison rules for the eval runner.
-
-A model's table is judged against the reference table like this:
-
-* Column names are ignored (models alias freely) and so is column order. Each reference
-  column must be matched to a distinct model column holding the same values.
-* Extra model columns are allowed (the question is answered if every requested value is
-  present); their count is reported as `extra_columns`.
-* Rows are compared as a multiset, unless the question is `ordered`, in which case
-  row order must match too.
-* Numbers: ints and floats are interchangeable (100 == 100.0) and compare with a relative
-  tolerance (default 1e-6, per-question override) plus a tiny absolute floor. Strings are
-  exact and case-sensitive; a string never equals a number. NULL only equals NULL.
-* Columns must line up row-wise: the matched columns together must reproduce the
-  reference rows, not merely each column's values separately.
-"""
+"""How a model's Result Table is judged against the reference. The rules are the tests in tests/test_eval_compare.py."""
 
 import math
 from dataclasses import dataclass

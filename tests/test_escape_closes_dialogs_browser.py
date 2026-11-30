@@ -1,5 +1,3 @@
-"""Esc closes the Tables and Explain dialogs."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 from test_explain_browser import trace_with

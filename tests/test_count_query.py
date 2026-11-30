@@ -1,5 +1,3 @@
-"""run_count_query and the runner's count: returns one count to the LLM, creates no Result Table."""
-
 import pytest
 
 from flood_agent.tool_outcome import Counted, Failed

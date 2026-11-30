@@ -1,5 +1,3 @@
-"""Tests not marked `subprocess` run the MCP server in-process: same tools, no child process."""
-
 import pytest
 from conftest import ScriptedLLM, collect, last_tool_result, mcp_children, tool_call
 

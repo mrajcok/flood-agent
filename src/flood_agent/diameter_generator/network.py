@@ -1,5 +1,3 @@
-"""The Diameter nodes of the home network and its roaming partners, and the Subscribers."""
-
 import random
 from dataclasses import dataclass
 

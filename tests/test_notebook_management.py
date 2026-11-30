@@ -1,5 +1,4 @@
-"""Notebook management: ordering by activity, search, and the rename, delete and search routes. Trimming, blank
-titles and deleting with its tables are tested in test_notebook.py."""
+"""Trimming, blank titles and deleting with its tables are tested in test_notebook.py."""
 
 from dataclasses import replace
 

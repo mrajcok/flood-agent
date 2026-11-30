@@ -1,5 +1,3 @@
-"""Markdown Cells: storage, and what reaches the AI Cells below (only text whose Send to AI is ticked)."""
-
 import re
 
 from conftest import ScriptedLLM, add_ai_cell, add_markdown_cell, cell_ids, draft_of

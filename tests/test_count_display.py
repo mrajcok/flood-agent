@@ -1,6 +1,3 @@
-"""Every successful run_count_query makes a Count Display: a one-line item (title, number, "as of") saved
-with its AI Cell's Run, shown in reply order, with no Retention (ADR 0006)."""
-
 import sqlite3
 from contextlib import closing
 

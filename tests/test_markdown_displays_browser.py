@@ -1,5 +1,3 @@
-"""Copy to Markdown Cell and embedded Displays in a real browser."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 from test_markdown_displays import answer_with_table_and_chart

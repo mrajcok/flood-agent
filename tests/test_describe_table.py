@@ -1,5 +1,3 @@
-"""describe_table and cross-notebook reads of live Result Tables (ADR 0003), through the Agent notebook seam."""
-
 import json
 
 import pytest

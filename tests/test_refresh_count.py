@@ -1,6 +1,3 @@
-"""Refresh a Count Display: POST /api/notebook-displays/{id}/refresh runs its stored count query again, without the
-LLM, and overwrites the number and its "as of" time (HTTP seam, ADR 0006)."""
-
 import re
 import sqlite3
 import threading

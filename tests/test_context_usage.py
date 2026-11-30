@@ -1,5 +1,3 @@
-"""Context Usage: how much of the model's window a cell's context fills, shown in its footer (see test_notebook_page)."""
-
 import pytest
 
 from flood_agent.context_usage import context_usage, format_tokens

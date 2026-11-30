@@ -1,5 +1,3 @@
-"""Table Display polish at the HTTP seam: pagination, sorting, PSV (pipe-separated) export, format metadata."""
-
 import csv
 import io
 import shutil
@@ -89,7 +87,7 @@ def test_sort_rejects_unknown_columns_and_injection(env, bad):
     rt = table()
     r = client.get(f"/api/results/{rt}/rows", params={"sort": bad})
     assert r.status_code == 400
-    assert client.get(f"/api/results/{rt}/rows").status_code == 200  # table intact
+    assert client.get(f"/api/results/{rt}/rows").status_code == 200
 
 
 def test_sort_dir_validated(env):

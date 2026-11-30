@@ -1,5 +1,3 @@
-"""The generator's `diameter` table and its S6a signaling, seen through `generate()` and the database."""
-
 import hashlib
 
 from conftest import (

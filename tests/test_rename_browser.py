@@ -1,5 +1,3 @@
-"""Renaming a Result Table in its table Display makes it a Saved Table, kept 30 days by default."""
-
 from conftest import ScriptedLLM, table_script
 from playwright.sync_api import expect
 from test_notebook_browser import run_in_new_notebook

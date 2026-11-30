@@ -1,4 +1,5 @@
 # work items
+- when might a system one model like Jev be useful in this application? Maybe with chosing what to include in the semantic layer?
 - if a user types in IP addresses, CIDR blocks or values for any sensitive columns replace them with dummy values so the LLM never sees them, then have the agent replace them in the LLM-generated SQL with the real values. Maybe have a separate textbox for entering a list of sensitive items with a drop-down type: IP, IMSI, etc.?
 
 # periodically

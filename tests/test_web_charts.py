@@ -1,5 +1,3 @@
-"""Thin smoke test of chart delivery through the HTTP/SSE adapter."""
-
 import json
 
 from conftest import ScriptedLLM, ask, last_tool_result, tool_call

@@ -1,5 +1,3 @@
-"""An AI Cell's text, tables and charts appear in the order the LLM produced them, live and after a reload."""
-
 from conftest import ScriptedLLM, last_tool_result, tool_call
 from playwright.sync_api import expect
 from test_notebook_browser import run_in_new_notebook

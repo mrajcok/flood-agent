@@ -1,5 +1,3 @@
-"""The stale dot in a real browser: it appears when a cell above changes what it is sent, and a re-run clears it."""
-
 import re
 
 from conftest import ScriptedLLM, add_below

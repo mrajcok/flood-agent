@@ -1,19 +1,8 @@
 """Synthetic Diameter Transaction Records for the `diameter` table.
 
-Diameter has its own RNG (`seed + 5`), so `flows` and `dns_metadata` do not depend on it.
-
-Each source of traffic is a function of the World that adds records to it, and attack entries to
-`world.attacks`. Sources run in the order of SOURCES and share `world.rng`, so add a new one at the
-end: the records of the sources before it stay as they were. An attack draws from its own RNG,
-`world.fork("<name>")`.
-
-- `network`: the Networks, their Nodes and the Subscribers
-- `records`: the Record (one row) and the World, which records each request and its answer
-- `s6a`: the baseline MME-HSS traffic
-- `sessions`: the Gx and Gy data sessions, which hold some of the `flows` client IPs
-- `clr_spoof`: the spoofed Cancel-Location DoS
-- `hss_flood`: the HSS signaling flood attack
-"""
+Diameter has its own RNG (`seed + 5`), so `flows` and `dns_metadata` do not depend on it. Sources of traffic run in
+the order of SOURCES and share `world.rng`, so add a new one at the end: the records of the sources before it stay as
+they were. An attack draws from its own RNG, `world.fork("<name>")`."""
 
 import sqlite3
 from collections.abc import Collection

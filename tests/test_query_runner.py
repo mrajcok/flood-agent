@@ -1,5 +1,4 @@
-"""The query runner (spec #194): what a caller gets from it. Query safety, limits and the count form are tested in
-their own files."""
+"""Query safety, limits and the count form are tested in their own files."""
 
 import sqlite3
 import threading

@@ -1,9 +1,6 @@
-"""Notebook storage: Notebooks, their ordered Cells (kind + Draft) and each Cell's latest Run.
-
-Lives in the app database beside the table registry. A Cell has at most one Run, its latest: starting a new
-Run replaces the old one (its messages, Displays and Trace) under a new id. AI and Markdown Cells exist so far (a Markdown Cell never has a Run).
-A Run's Result Tables are the Catalog's, recorded against the `CellRun(cell_id, run_id)` that made them.
-"""
+"""Notebook storage, in the app database beside the table registry. A Cell has at most one Run, its latest: starting
+a new Run replaces the old one (its messages, Displays and Trace) under a new id. A Run's Result Tables are the
+Catalog's, recorded against the `CellRun` that made them."""
 
 import json
 import re
@@ -97,17 +94,11 @@ class NotebookStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
             con.executescript(SCHEMA)
-            if not any(r["name"] == "number" for r in con.execute("PRAGMA table_info(runs)")):
-                con.execute("ALTER TABLE runs ADD COLUMN number INTEGER NOT NULL DEFAULT 0")  # a database from before it
-            if not any(r["name"] == "result" for r in con.execute("PRAGMA table_info(runs)")):
-                con.execute("ALTER TABLE runs ADD COLUMN result TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path)
         con.row_factory = sqlite3.Row
         return con
-
-    # --- notebooks and cells ------------------------------------------------------------------------
 
     def create_notebook(self, title: str | None = None) -> str:
         """`title` defaults to "Notebook N", N being one more than the highest number in use."""
@@ -277,8 +268,6 @@ class NotebookStore:
             "trace": json.loads(run["trace"]) if run["trace"] else None,
         }
 
-    # --- runs -----------------------------------------------------------------------------------------
-
     def start_run(self, cell_id: str, prompt: str, settings: dict, fingerprint: str) -> str:
         """Replace the cell's latest Run with a new, running one; returns its id."""
         run_id, now = uuid.uuid4().hex, self._now()
@@ -300,8 +289,7 @@ class NotebookStore:
         return run_id
 
     def last_settings(self, kind: str = AI) -> dict | None:
-        """The settings of the most recently started Run of a cell of this kind in any notebook (an AI Cell's
-        model, effort, max_rows; a SQL Cell's max_rows), or None."""
+        """The settings of the most recently started Run of a cell of this kind in any notebook, or None."""
         with closing(self._connect()) as con:
             row = con.execute(
                 "SELECT r.settings FROM runs r JOIN cells c ON c.id = r.cell_id WHERE c.kind=?"
@@ -309,7 +297,6 @@ class NotebookStore:
         return json.loads(row[0]) if row else None
 
     def save_result(self, run_id: str, result: dict) -> None:
-        """A SQL Cell Run's outcome as the page shows it: its rows, count or table, and its raw error."""
         with closing(self._connect()) as con, con:
             con.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), run_id))
 

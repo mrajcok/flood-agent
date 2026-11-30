@@ -1,6 +1,5 @@
-"""The record of where a query's rows came from, seen through the query runner both Cell kinds use, for what HTTP
-cannot produce: Telemetry Database objects CANOPY does not ship, unregistered results tables and failures. The
-Telemetry Database here holds a handful of made-up rows."""
+"""Covers what HTTP cannot produce: Telemetry Database objects CANOPY does not ship, unregistered results tables and
+failures. The Telemetry Database here holds a handful of made-up rows."""
 
 import sqlite3
 from contextlib import closing

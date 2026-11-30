@@ -1,5 +1,3 @@
-"""The tool outcome codec: what each outcome kind projects to for the LLM (golden strings), the internal
-part that no projection reads, and content that will not decode."""
 import json
 from dataclasses import replace
 

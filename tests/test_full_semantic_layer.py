@@ -1,5 +1,3 @@
-"""The shipped Semantic Layer against the generated data, and the SQL functions it documents."""
-
 import sqlite3
 from pathlib import Path
 

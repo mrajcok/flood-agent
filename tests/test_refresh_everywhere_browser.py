@@ -1,5 +1,3 @@
-"""Refresh reaches a chart of the table and a Display of it in another notebook (ADR 0003, ADR 0006)."""
-
 from conftest import Clock, ScriptedLLM, last_tool_result, tool_call
 from playwright.sync_api import expect
 from test_chart_tooltip_browser import chart_script

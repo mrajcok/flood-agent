@@ -1,6 +1,3 @@
-"""Refresh from a notebook other than the creator's (ADR 0003, ADR 0006), at the HTTP seam: the one shared
-table is refreshed for everyone, and ownership for lifecycle stays with the creator."""
-
 import re
 
 from conftest import DAY, Clock, ScriptedLLM, ask, last_tool_result, tool_call
@@ -28,7 +25,6 @@ def two_notebooks(build_agent, web_client, monkeypatch):
 def test_refreshing_a_table_shown_in_another_notebook_updates_the_shared_table(build_agent, web_client, monkeypatch):
     client, clock, a, b, table = two_notebooks(build_agent, web_client, monkeypatch)
     assert rows(client, table)["total"] == 2
-    assert client.get(f"/api/results/{table}/settings").json()["refreshable"] is True  # B's Display gets the control
 
     monkeypatch.setenv("FIXED_NOW_MS", "1700000003600")
     clock.ms += HOUR

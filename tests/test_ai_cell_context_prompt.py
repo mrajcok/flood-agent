@@ -1,5 +1,3 @@
-"""The AI Cell context module's system prompt: named sections, rendered in ADR 0007 order and parsed back."""
-
 import json
 from pathlib import Path
 
@@ -25,7 +23,7 @@ tables:
 
 def _table(name, title, request):
     return Table(name=name, kind="result", title=title, columns=[{"name": "a", "type": "INTEGER"}, {"name": "b", "type": "TEXT"}],
-                 request=request, truncated_to=None, retention_ms=0, expires_in_ms=0)
+                 request=request, truncated_to=None, retention_ms=0, expires_in_ms=0, sql="SELECT 1", max_rows=1)
 
 
 AI = [_table("rt_1", "Top talkers", "show top talkers")]

@@ -1,11 +1,6 @@
-"""The Notebook module: everything about Notebooks and their Cells. Creating, renaming and deleting Notebooks;
-adding, copying, moving and deleting Cells; saving Drafts; Copy to Markdown Cell; deleting a Cell's earlier tables;
-running and stopping a Cell, and which Cell is running in each Notebook (one at a time).
-
-It raises `UnknownNotebook`, `UnknownCell` (both KeyErrors; a Cell of another Notebook is unknown) and
-`NotebookBusy`, checked here for every operation that must not touch a running Cell. Notebook storage is used
-through this module and the two Run modules only.
-"""
+"""The Notebook module: everything about Notebooks and their Cells, and which Cell is running in each Notebook (one
+at a time). It raises `UnknownNotebook`, `UnknownCell` (both KeyErrors; a Cell of another Notebook is unknown) and
+`NotebookBusy`. Notebook storage is used through this module and the two Run modules only."""
 
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -65,9 +60,9 @@ TITLE_LENGTH = 60
 
 @dataclass(frozen=True)
 class PageCell:
-    """A Cell as the page shows it. `run` is its latest Run's record (number, status, times, error, result, trace),
-    None if it has not run. `inherited` is the Semantic Layer scope an AI Cell inherits: each table added above it,
-    with the run number of the Cell that added it (empty for other kinds)."""
+    """A Cell as the page shows it. `run` is its latest Run's record, None if it has not run. `inherited` is the
+    Semantic Layer scope an AI Cell inherits: each table added above it, with the run number of the Cell that added
+    it (empty for other kinds)."""
 
     cell: Cell
     run: dict | None
@@ -100,8 +95,6 @@ class Notebooks:
         self._semantic_layer = semantic_layer
         self._scope = scope
         self._running: dict[str, str] = {}  # notebook id -> the Cell running in it now
-
-    # --- Notebooks ----------------------------------------------------------------------------------------------
 
     def create_notebook(self, title: str | None = None) -> str:
         """A new, empty Notebook ("Notebook N" by default); returns its id."""
@@ -136,8 +129,6 @@ class Notebooks:
         """The Notebooks ({id, title, created_at, last_activity_at}), most recent activity first. A non-blank `query`
         keeps those whose title or any Cell's Draft text contains it, ignoring case."""
         return self._store.list_notebooks(query)
-
-    # --- reads for the page -------------------------------------------------------------------------------------
 
     def notebook_page(self, notebook_id: str) -> "NotebookPage":
         """The Notebook as its page shows it: its title and its typed Cells in order, each with its latest Run and
@@ -181,7 +172,7 @@ class Notebooks:
     def _typed(self, row: dict) -> Cell:
         """The typed Cell for a stored row. An AI Cell's scopes are put in the Semantic Layer's order here, once, so
         that nothing which reads a typed Cell has to."""
-        cell = typed_cell(row, self._choices.default_model)
+        cell = typed_cell(row)
         if not isinstance(cell, AiCell):
             return cell
         draft = replace(cell.draft, settings=self._in_order(cell.draft.settings))
@@ -191,10 +182,7 @@ class Notebooks:
     def _in_order(self, settings: AiRunSettings) -> AiRunSettings:
         return replace(settings, scope=self._semantic_layer.in_order(settings.scope))
 
-    # --- Cells --------------------------------------------------------------------------------------------------
-
     def cell(self, notebook_id: str, cell_id: str) -> Cell:
-        """The Cell, typed: the default model (No model without an API key) stands in for a missing one."""
         return self._typed(self._row(notebook_id, cell_id))
 
     def add_cell(self, notebook_id: str, kind: str, position: Position = "end", after: str | None = None,
@@ -298,8 +286,6 @@ class Notebooks:
             return []
         return self._tables.drop_earlier_of_cell(cell_id, cell["run"]["id"])
 
-    # --- Copy to Markdown Cell ----------------------------------------------------------------------------------
-
     def _copyable_run(self, notebook_id: str, cell_id: str) -> tuple[str, list[dict]]:
         """An AI Cell's latest answer as a Markdown Cell would hold it: the text and the embedded Displays (a
         table or chart of a table that is still live, each with its own definition). Count Displays are not
@@ -347,8 +333,6 @@ class Notebooks:
         draft = MarkdownDraft(text, False, tuple(displays))
         return self._store.add_cell(notebook_id, MARKDOWN, draft.stored(), after=cell_id)
 
-    # --- Runs ---------------------------------------------------------------------------------------------------
-
     def running_cell(self, notebook_id: str) -> str | None:
         """The id of the Cell running in this Notebook now, or None."""
         return self._running.get(notebook_id)
@@ -382,8 +366,6 @@ class Notebooks:
         self._row(notebook_id, cell_id)
         return self._sql_cells.stop(cell_id) or self._ai_cells.stop(cell_id)
 
-    # --- Count Displays ------------------------------------------------------------------------------------------
-
     def count_display(self, display_id: int) -> dict | None:
         """A Run's Count Display definition ({title, value, sql, computed_at_ms}), or None if there is none with that id."""
         return self._store.count_display(display_id)
@@ -393,10 +375,7 @@ class Notebooks:
         no longer exists."""
         self._store.update_count(display_id, value, computed_at_ms)
 
-    # --- checks -------------------------------------------------------------------------------------------------
-
     def _check_notebook(self, notebook_id: str) -> None:
-        """`UnknownNotebook` if there is no such Notebook."""
         if not self._store.exists(notebook_id):
             raise UnknownNotebook(notebook_id)
 

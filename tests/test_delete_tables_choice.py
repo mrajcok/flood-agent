@@ -1,5 +1,3 @@
-"""Choosing what happens to Result Tables when deleting a notebook or one cell (HTTP seam)."""
-
 import re
 
 from conftest import DAY, Clock, ScriptedLLM, ask, last_tool_result, latest_run, table_script, tool_call
@@ -74,8 +72,8 @@ def test_ownership_is_the_recorded_run_not_the_first_mention(build_agent, web_cl
     nb, one, _ = ask(client, "one")
     _, two, _ = ask(client, "two", nb)
     run_one, run_two = (latest_run(agent, nb, c)["id"] for c in (one, two))
-    agent.tables.register_for(CellRun(one, run_one), "rt_20260101_000000")
-    agent.tables.register_for(CellRun(two, run_two), "kept")
+    agent.tables.register_for(CellRun(one, run_one), "rt_20260101_000000", sql="SELECT 1", max_rows=1)
+    agent.tables.register_for(CellRun(two, run_two), "kept", sql="SELECT 1", max_rows=1)
     notebook_store.add_message(run_one, {"role": "assistant", "content": "first used kept here"})
     assert client.get(f"/n/{nb}/cells/{one}/delete-preview").json() == {"result": 1, "saved": 0}
     assert client.get(f"/n/{nb}/cells/{two}/delete-preview").json() == {"result": 0, "saved": 1}

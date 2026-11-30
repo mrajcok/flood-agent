@@ -1,6 +1,3 @@
-"""Explain a Generated SQL from a Trace: POST /api/explain returns its Query Plan, computed without the LLM
-and under the same safety rails as a real query (HTTP seam)."""
-
 from test_refresh_table import ask
 
 SUBQUERY = "SELECT COUNT(*) FROM flows WHERE dport IN (SELECT dport FROM flows LIMIT 1)"

@@ -119,7 +119,6 @@ _KIND_OF = {cls: kind for kind, cls in _KINDS.items()}
 
 
 def encode(outcome: Outcome) -> str:
-    """The text an MCP tool returns for this outcome."""
     public, internal = {}, {}
     for f in _wire_fields(outcome):
         value = getattr(outcome, f.name)
@@ -220,7 +219,7 @@ def project(outcome: Outcome) -> str:
 
 
 def _project_display(display: dict) -> dict:
-    """A table Display names its columns; a chart Display echoes its Chart Spec (as before)."""
+    """A table Display names its columns; a chart Display echoes its Chart Spec."""
     if display["kind"] == "chart":
         return {"kind": "chart", "result_table": display["result_table"], "spec": display["spec"]}
     return {"kind": display["kind"], "result_table": display["result_table"], "columns": display["columns"]}

@@ -1,5 +1,3 @@
-"""SHOW / DESCRIBE SQL Cells in a real browser: the Command drop-down, the inline sortable rows, reopening."""
-
 import re
 
 from conftest import ScriptedLLM

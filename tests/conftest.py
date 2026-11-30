@@ -1,5 +1,3 @@
-"""Shared fixtures: tiny seeded Telemetry Database, results DB, scripted fake LLM."""
-
 import asyncio
 import copy
 import functools
@@ -110,7 +108,6 @@ def diameter_records(db: Path, where: str = "1", *args, order: str = "rowid") ->
 
 
 def attack_entries(db: Path) -> list[dict]:
-    """The generator's attacks.json beside `db`."""
     return json.loads(Path(f"{db}.attacks.json").read_text())
 
 
@@ -768,7 +765,6 @@ def table_script(reply="Here you go."):
 
 
 def main_pane(page: str) -> str:
-    """The page minus the sidebar."""
     return page.split("</aside>")[1]
 
 
@@ -796,6 +792,8 @@ def ask(client, message: str, notebook: str | None = None, **data) -> tuple[str,
 
 def register_table(catalog, name: str, cell_id: str = "cell-1", run: int = 1, *args, **kwargs) -> None:
     """Register a Result Table in a Catalog as made by Run `run` of cell `cell_id`."""
+    kwargs.setdefault("sql", "SELECT * FROM flows")
+    kwargs.setdefault("max_rows", 1000)
     catalog.register_for(CellRun(cell_id, f"run-{run}"), name, *args, **kwargs)
 
 
@@ -806,17 +804,15 @@ def run_of(agent: Agent, notebook: str, index: int = -1) -> Any:
 
 
 def cell_ids(agent: Agent, notebook: str) -> list[str]:
-    """The ids of the notebook's cells, in order."""
     return [c.cell.id for c in agent.notebooks.notebook_page(notebook).cells]
 
 
 def latest_run(agent: Agent, notebook: str, cell: str) -> Any:
-    """The record of the cell's latest Run (number, status, settings, fingerprint, result...), or None."""
+    """The record of the cell's latest Run, or None."""
     return agent.notebooks.page_cell(notebook, cell).run
 
 
 def draft_of(agent: Agent, notebook: str, cell: str) -> dict:
-    """The cell's Draft, as stored."""
     return agent.notebooks.cell(notebook, cell).draft.stored()
 
 
@@ -832,7 +828,6 @@ def tables_in(agent: Agent, notebook: str) -> list:
 
 
 def text_of(events) -> str:
-    """All streamed assistant text in a turn's events, joined."""
     return "".join(e.text for e in events if isinstance(e, TextDelta))
 
 

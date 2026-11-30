@@ -1,5 +1,3 @@
-"""The Diameter Transaction Record, and the World that records each request and its answer."""
-
 import dataclasses
 import random
 from dataclasses import dataclass, field
@@ -82,7 +80,6 @@ COLUMNS = tuple(f.name for f in dataclasses.fields(Record) if f.name != "names_d
 
 @dataclass
 class World:
-    """What the sources of traffic share: the networks, the Subscribers and the records so far."""
 
     rng: random.Random
     seed: int

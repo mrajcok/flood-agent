@@ -1,5 +1,3 @@
-"""Adding a Lookup Table from pasted rows (plain HTTP, never MCP), then using it in turns."""
-
 import json
 import sqlite3
 
@@ -19,7 +17,6 @@ def add(client, name, rows, overwrite=False):
 
 
 def run_cell(client, message="hello"):
-    """Run an AI Cell in a new notebook; returns its stream."""
     return ask(client, message, scope="flows")[2]
 
 

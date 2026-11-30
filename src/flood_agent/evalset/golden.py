@@ -1,5 +1,3 @@
-"""Load the checked-in golden set and execute reference SQL."""
-
 import math
 import sys
 from dataclasses import dataclass

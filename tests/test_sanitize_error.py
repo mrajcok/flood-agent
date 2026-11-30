@@ -1,5 +1,3 @@
-"""Unit tests for the SQLite error sanitiser (no identifier from an authorizer denial may leak)."""
-
 import pytest
 
 from flood_agent.queries import sanitize_error

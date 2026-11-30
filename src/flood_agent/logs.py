@@ -16,7 +16,6 @@ class Formatter(logging.Formatter):
 
 
 def handler() -> logging.Handler:
-    """A stderr handler using the format above."""
     h = logging.StreamHandler(sys.stderr)
     h.setFormatter(Formatter())
     return h

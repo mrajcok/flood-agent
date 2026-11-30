@@ -1,5 +1,3 @@
-"""The Notebook module with AI Cells: storage, running a cell, stopping it."""
-
 import asyncio
 from dataclasses import replace
 

@@ -1,15 +1,5 @@
-"""SQL Cell Runs: everything a SQL Cell's Run does, without the LLM.
-
-A Run takes the Cell's Draft and runs one of three things:
-- a SHOW or DESCRIBE TABLE command, whose rows are kept with the Run
-- a bare count, which gives a Count Display
-- a query, which makes a Result Table, or for a re-run puts new rows under the latest Run's own table through
-  table replacement (ADR 0006)
-
-It records the Run in the NotebookStore: its status (and, if it failed, its value-free error), its saved result,
-and the message AI Cells below are sent.
-That message is frozen at this Run, and from a table it carries only Query Metadata, never rows (ADR 0001).
-"""
+"""SQL Cell Runs, without the LLM. A re-run puts new rows under the latest Run's own table (ADR 0006). The message AI
+Cells below are sent is frozen at the Run and carries only Query Metadata, never rows (ADR 0001)."""
 
 import asyncio
 import contextlib
@@ -259,7 +249,7 @@ class SqlCellRuns:
         name = result.result_table
         try:
             self.tables.register_for(owner, name, title, result.columns, table_names.SQL_CELL_REQUEST,
-                                     result.truncated_to, sql, max_rows, result.sources)
+                                     result.truncated_to, sql=sql, max_rows=max_rows, sources=result.sources)
         except BaseException:
             self.runner.drop(name)
             raise

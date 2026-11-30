@@ -1,5 +1,3 @@
-"""The spoofed Cancel-Location DoS in the Diameter data, seen through `generate()` and the database."""
-
 from collections import Counter
 
 import pytest

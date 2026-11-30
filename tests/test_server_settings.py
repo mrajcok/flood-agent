@@ -1,5 +1,3 @@
-"""The MCP server's static settings survive the trip through its launch environment."""
-
 from pathlib import Path
 
 from flood_agent.mcp_server import ServerSettings

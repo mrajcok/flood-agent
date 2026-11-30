@@ -1,5 +1,3 @@
-"""Trace: per-turn transparency record, persisted with the turn, never sent to the LLM."""
-
 import json
 import re
 
@@ -49,14 +47,6 @@ async def test_trace_records_cache_write_tokens_per_step_and_in_totals(make_agen
     _, trace = await run(make_agent, llm)
     assert [s["usage"]["cache_write_tokens"] for s in of_kind(trace, "llm_step")] == [70, 70]
     assert trace["totals"]["cache_write_tokens"] == 140
-
-
-async def test_trace_totals_tolerate_older_steps_without_cache_write_tokens():
-    from flood_agent.trace import TraceBuilder
-    t = TraceBuilder.__new__(TraceBuilder)
-    t.trace = {"entries": [{"kind": "llm_step", "duration_ms": 1,
-                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": None}}]}
-    assert t.finish()["totals"]["cache_write_tokens"] == 0
 
 
 async def test_success_turn_trace_has_every_item(make_agent):
@@ -239,9 +229,9 @@ def render_trace(totals, usage):
     return TEMPLATES.get_template("trace_body.html").render(trace=trace)
 
 
-def test_an_old_stored_trace_without_cache_write_tokens_still_renders():
-    old = {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001, "duration_ms": 5, "cached_tokens": 4}
-    html = render_trace(old, {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001, "cached_tokens": 4})
+def test_cached_tokens_show_in_the_steps_and_no_cache_writes_are_not_mentioned():
+    usage = {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001, "cached_tokens": 4, "cache_write_tokens": 0}
+    html = render_trace({**usage, "duration_ms": 5}, usage)
     assert "4 cached" in html and "cache write" not in html
 
 
@@ -251,19 +241,10 @@ def test_cache_write_tokens_show_in_the_steps():
     assert html.count("7 cache write") == 1
 
 
-def test_a_stored_trace_lacking_both_cache_fields_renders_with_zero_totals():
-    from flood_agent.llm import UsageChunk
-    old_step = {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001}
-    assert UsageChunk.from_dict(old_step).cached_tokens == 0
-    assert UsageChunk.total([old_step, old_step]).cache_write_tokens == 0
-    html = render_trace({"prompt_tokens": 20, "completion_tokens": 4, "cost": 0.002, "duration_ms": 5}, old_step)
-    assert "10 tokens in / 2 out" in html and "cached" not in html and "cache write" not in html
-
-
 def test_usage_total_sums_across_values_and_keeps_cost_none_when_unreported():
     from flood_agent.llm import UsageChunk
-    a = {"prompt_tokens": 10, "completion_tokens": 2, "cost": None, "cached_tokens": 4}
-    b = {"prompt_tokens": 5, "completion_tokens": 1, "cost": None, "cache_write_tokens": 3}
+    a = {"prompt_tokens": 10, "completion_tokens": 2, "cost": None, "cached_tokens": 4, "cache_write_tokens": 0}
+    b = {"prompt_tokens": 5, "completion_tokens": 1, "cost": None, "cached_tokens": 0, "cache_write_tokens": 3}
     assert UsageChunk.total([a, b]) == UsageChunk(15, 3, None, 4, 3)
     assert UsageChunk.total([a, {**b, "cost": 0.5}]).cost == 0.5
     assert UsageChunk.total([]) == UsageChunk()

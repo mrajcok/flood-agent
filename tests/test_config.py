@@ -1,5 +1,3 @@
-"""Settings: defaults.toml, then .env, then the real environment."""
-
 import tomllib
 from pathlib import Path
 
@@ -44,8 +42,6 @@ def test_values_from_the_env_file_override_the_toml_defaults(tmp_path):
         OPENROUTER_API_KEY="sk-from-the-file",
         DEFAULT_MODEL="qwen/qwen3.8-27b",
         TELEMETRY_DB=tmp_path / "t.db",
-        RESULTS_DB=tmp_path / "r.db",
-        APP_DB=tmp_path / "a.db",
         USERS_DIR=tmp_path / "people",
         USERS=TEST_USERS,
         SEMANTIC_LAYER=tmp_path / "s.yaml",
@@ -63,7 +59,6 @@ def test_values_from_the_env_file_override_the_toml_defaults(tmp_path):
     assert settings.require_api_key() == "sk-from-the-file"
     assert cfg.choices.default_model == "qwen/qwen3.8-27b"
     assert cfg.telemetry_db == tmp_path / "t.db"
-    assert (settings.results_db, settings.app_db) == (tmp_path / "r.db", tmp_path / "a.db")
     assert (cfg.users_dir, cfg.users) == (tmp_path / "people", (TEST_USER,))
     assert cfg.semantic_layer == tmp_path / "s.yaml"
     assert cfg.result_ttl_ms == 3600 * 1000

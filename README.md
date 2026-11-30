@@ -56,8 +56,7 @@ they are; to set `USERS` in a shell instead, put it in single quotes.)
 
 Each User has their own Notebooks, Result Tables, Saved Tables, Lookup Tables and Public Key, which no other User can see; all
 Users read the same Telemetry Database. A User's databases, `app.db` and `results.db`, are in `USERS_DIR/<name>/`
-(default `data/users/`) and are created on first use. The app deletes the single-user databases of earlier versions
-(`APP_DB` and `RESULTS_DB`, default `data/app.db` and `data/results.db`) when it starts: nothing in them is migrated.
+(default `data/users/`) and are created on first use.
 Taking a name out of `USERS` leaves that User's directory in place.
 
 On the **Settings** page (linked next to Sign out) a User can keep one Public Key, which Restricted Tables can be

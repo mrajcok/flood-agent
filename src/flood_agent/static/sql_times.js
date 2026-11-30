@@ -2,8 +2,8 @@
 (function (root) {
   const WORD_START = /[\p{L}_]/u, WORD = /[\p{L}\p{N}_]/u, COMPARISON = /^[<>=!]+$/;
 
-  // The tokens of `sql`, skipping space and comments. The reference is the query runner's scan (queries.py, `_scan`):
-  // keep them agreeing.
+  // The tokens of `sql`, skipping space and comments. They agree with the query runner's scan (queries.py, `_scan`):
+  // tests/test_time_picker.py checks.
   function tokens(sql) {
     const out = [], n = sql.length;
     let i = 0;
@@ -177,7 +177,7 @@
     };
   }
 
-  const api = { literals, read, write, replace, monthDays, addMonths, today, picker };
+  const api = { tokens, literals, read, write, replace, monthDays, addMonths, today, picker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FloodTimes = api;
 })(typeof window !== "undefined" ? window : globalThis);

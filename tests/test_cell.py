@@ -24,58 +24,52 @@ from flood_agent.notebook_store import DEFAULT_MAX_ROWS, NotebookStore
 DEFAULT_MODEL = "default/model"
 
 
+STORED_DRAFTS = {
+    "ai": {"prompt": "", "model": DEFAULT_MODEL, "effort": None, "max_rows": DEFAULT_MAX_ROWS, "scope": [],
+           "scope_manual": False},
+    "sql": {"sql": "", "max_rows": DEFAULT_MAX_ROWS, "command": "", "table": ""},
+    "markdown": {"text": "", "send_to_ai": False, "displays": []},
+}
+
+
 def _row(kind, draft, run=None, id="c1", notebook_id="nb1"):
-    return {"id": id, "notebook_id": notebook_id, "kind": kind, "draft": draft, "run": run}
+    """A row as Notebook storage returns it: `draft` over a complete stored Draft of `kind`."""
+    return {"id": id, "notebook_id": notebook_id, "kind": kind, "draft": {**STORED_DRAFTS[kind], **draft}, "run": run}
 
 
 def test_an_ai_cell_is_built_with_its_draft():
-    cell = typed_cell(_row("ai", {"prompt": "top ports", "model": "m/x", "effort": "high", "max_rows": 50}),
-                      DEFAULT_MODEL)
+    cell = typed_cell(_row("ai", {"prompt": "top ports", "model": "m/x", "effort": "high", "max_rows": 50}))
 
     assert cell == AiCell("c1", "nb1", AiDraft("top ports", AiRunSettings("m/x", "high", 50)), None)
     assert cell.prompt == "top ports"
     assert cell.run_settings == AiRunSettings("m/x", "high", 50)
 
 
-def test_an_old_ai_cell_without_a_model_or_row_cap_runs_with_the_defaults():
-    cell = typed_cell(_row("ai", {"prompt": "q"}), DEFAULT_MODEL)
-
-    assert cell.run_settings == AiRunSettings(DEFAULT_MODEL, None, DEFAULT_MAX_ROWS)
-
-
 def test_an_ai_cell_holds_the_prompt_and_settings_of_its_latest_run():
-    run = {"id": "r1", "status": "ok", "prompt": "ran this", "settings": {"model": "m/y", "effort": None, "max_rows": 10}}
-    cell = typed_cell(_row("ai", {"prompt": "q", "model": "m/x", "effort": "low", "max_rows": 5}, run), DEFAULT_MODEL)
+    run = {"id": "r1", "status": "ok", "prompt": "ran this", "settings": {"model": "m/y", "effort": None, "max_rows": 10,
+                                                                          "scope": []}}
+    cell = typed_cell(_row("ai", {"prompt": "q", "model": "m/x", "effort": "low", "max_rows": 5}, run))
 
     assert cell.run == LatestAiRun("r1", "ran this", AiRunSettings("m/y", None, 10))
 
 
 def test_a_sql_cell_runs_its_query_with_its_row_cap():
-    cell = typed_cell(_row("sql", {"sql": "SELECT 1", "max_rows": 20, "command": "", "table": ""}), DEFAULT_MODEL)
+    cell = typed_cell(_row("sql", {"sql": "SELECT 1", "max_rows": 20, "command": "", "table": ""}))
 
     assert cell == SqlCell("c1", "nb1", SqlDraft("SELECT 1", SqlRunSettings(20, ""), ""), None)
     assert cell.statement == "SELECT 1"
     assert cell.run_settings == SqlRunSettings(20, "")
 
 
-def test_an_old_sql_cell_without_a_row_cap_or_command_runs_its_query_with_the_default_row_cap():
-    cell = typed_cell(_row("sql", {"sql": "SELECT 1"}), DEFAULT_MODEL)
-
-    assert cell.statement == "SELECT 1"
-    assert cell.run_settings == SqlRunSettings(DEFAULT_MAX_ROWS, "")
-
-
 def test_a_sql_cell_with_a_show_command_runs_the_command_not_its_sql():
-    cell = typed_cell(_row("sql", {"sql": "SELECT 1", "max_rows": 20, "command": "SHOW TABLES", "table": ""}),
-                      DEFAULT_MODEL)
+    cell = typed_cell(_row("sql", {"sql": "SELECT 1", "max_rows": 20, "command": "SHOW TABLES", "table": ""}))
 
     assert cell.statement == "SHOW TABLES"
     assert cell.run_settings == SqlRunSettings(20, "SHOW TABLES")
 
 
 def test_a_describe_table_cell_runs_the_command_with_its_table():
-    cell = typed_cell(_row("sql", {"sql": "", "max_rows": 20, "command": "DESCRIBE TABLE", "table": " flows "}),
-                      DEFAULT_MODEL)
+    cell = typed_cell(_row("sql", {"sql": "", "max_rows": 20, "command": "DESCRIBE TABLE", "table": " flows "}))
 
     assert cell.statement == "DESCRIBE TABLE flows"
     assert cell.run_settings == SqlRunSettings(20, "DESCRIBE TABLE")
@@ -83,26 +77,17 @@ def test_a_describe_table_cell_runs_the_command_with_its_table():
 
 def test_a_sql_cell_holds_the_statement_and_settings_of_its_latest_run():
     run = {"id": "r1", "status": "failed", "prompt": "SHOW TABLES", "settings": {"max_rows": 7, "command": "SHOW TABLES"}}
-    cell = typed_cell(_row("sql", {"sql": "SELECT 1"}, run), DEFAULT_MODEL)
+    cell = typed_cell(_row("sql", {"sql": "SELECT 1"}, run))
 
     assert cell.run == LatestSqlRun("r1", "SHOW TABLES", SqlRunSettings(7, "SHOW TABLES"))
 
 
 def test_a_markdown_cell_is_built_with_its_text_send_to_ai_and_displays():
     displays = [{"kind": "chart", "table": "rt_1", "spec": {"mark": "bar"}}]
-    cell = typed_cell(_row("markdown", {"text": "# Notes", "send_to_ai": True, "displays": displays}), DEFAULT_MODEL)
+    cell = typed_cell(_row("markdown", {"text": "# Notes", "send_to_ai": True, "displays": displays}))
 
     assert cell == MarkdownCell("c1", "nb1", MarkdownDraft("# Notes", True, ({"kind": "chart", "table": "rt_1",
                                                                               "spec": {"mark": "bar"}},)))
-
-
-def test_a_markdown_cell_without_displays_or_send_to_ai_has_none_and_is_not_sent():
-    cell = typed_cell(_row("markdown", {"text": "x"}), DEFAULT_MODEL)
-
-    assert cell.draft == MarkdownDraft("x", False, ())
-
-
-# --- saving a Draft, through a real Notebook storage --------------------------------------------------------------
 
 
 def _stored_cell(tmp_path, kind, draft):
@@ -111,7 +96,7 @@ def _stored_cell(tmp_path, kind, draft):
 
 
 def _saved(store, cell_id):
-    return typed_cell(store.cell(cell_id), DEFAULT_MODEL).draft
+    return typed_cell(store.cell(cell_id)).draft
 
 
 def test_an_ai_draft_is_saved_whole(tmp_path):
@@ -149,11 +134,11 @@ def test_a_draft_that_cannot_be_run_is_still_saved(tmp_path):
 
 def test_saving_a_draft_leaves_the_latest_run_in_place(tmp_path):
     store, cell_id = _stored_cell(tmp_path, "ai", {"prompt": "ran", "model": "m/x", "effort": None, "max_rows": 5})
-    run_id = store.start_run(cell_id, "ran", {"model": "m/x", "effort": None, "max_rows": 5}, "fp")
+    run_id = store.start_run(cell_id, "ran", {"model": "m/x", "effort": None, "max_rows": 5, "scope": []}, "fp")
 
     save_draft(store, cell_id, AiDraft("edited", AiRunSettings("m/x", None, 5)))
 
-    assert typed_cell(store.cell(cell_id), DEFAULT_MODEL).run == LatestAiRun(run_id, "ran", AiRunSettings("m/x", None, 5))
+    assert typed_cell(store.cell(cell_id)).run == LatestAiRun(run_id, "ran", AiRunSettings("m/x", None, 5))
 
 
 @pytest.mark.parametrize("kind, draft", [
@@ -179,39 +164,39 @@ def test_ai_cells_and_sql_cells_with_something_to_run_can_run():
                 _row("sql", {"sql": "", "command": "SHOW TABLES"}),
                 _row("sql", {"sql": "SHOW TABLES", "command": "DESCRIBE TABLE", "table": "flows"}),
                 _row("sql", {"sql": "SELECT dport FROM flows WHERE dport IN (SELECT dport FROM flows LIMIT 5)"})):
-        assert typed_cell(row, DEFAULT_MODEL).cannot_run() is None, row
+        assert typed_cell(row).cannot_run() is None, row
 
 
 def test_an_ai_cell_with_an_empty_prompt_cannot_run():
     for prompt in ("", "  \n\t"):
-        assert typed_cell(_row("ai", {"prompt": prompt}), DEFAULT_MODEL).cannot_run() == "Write a prompt to run"
+        assert typed_cell(_row("ai", {"prompt": prompt})).cannot_run() == "Write a prompt to run"
 
 
 def test_a_sql_cell_with_empty_sql_cannot_run():
     for sql in ("", "  \n"):
-        assert typed_cell(_row("sql", {"sql": sql}), DEFAULT_MODEL).cannot_run() == "Write some SQL to run"
+        assert typed_cell(_row("sql", {"sql": sql})).cannot_run() == "Write some SQL to run"
 
 
 def test_a_describe_table_cell_with_no_table_cannot_run():
-    cell = typed_cell(_row("sql", {"sql": "", "command": "DESCRIBE TABLE", "table": " "}), DEFAULT_MODEL)
+    cell = typed_cell(_row("sql", {"sql": "", "command": "DESCRIBE TABLE", "table": " "}))
 
     assert cell.cannot_run() == "Pick a table to describe"
 
 
 def test_show_or_describe_typed_in_the_sql_box_cannot_run():
     for sql in ("SHOW TABLES", "describe flows", "-- note\nDESC flows"):
-        reason = typed_cell(_row("sql", {"sql": sql}), DEFAULT_MODEL).cannot_run()
+        reason = typed_cell(_row("sql", {"sql": sql})).cannot_run()
         assert reason == "SHOW and DESCRIBE are not run from the SQL box: pick one in the Command drop-down instead."
 
 
 def test_a_query_ending_in_limit_cannot_run_and_is_pointed_to_the_rows_drop_down():
-    reason = typed_cell(_row("sql", {"sql": "SELECT dport FROM flows LIMIT 5"}), DEFAULT_MODEL).cannot_run()
+    reason = typed_cell(_row("sql", {"sql": "SELECT dport FROM flows LIMIT 5"})).cannot_run()
 
     assert reason is not None and reason.startswith("End the query without LIMIT") and "row cap" in reason
 
 
 def test_a_markdown_cell_is_never_run():
-    assert typed_cell(_row("markdown", {"text": "# Notes"}), DEFAULT_MODEL).cannot_run() == "A Markdown Cell is never Run"
+    assert typed_cell(_row("markdown", {"text": "# Notes"})).cannot_run() == "A Markdown Cell is never Run"
 
 
 # --- Starting Drafts ----------------------------------------------------------------------------------------

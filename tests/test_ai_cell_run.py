@@ -1,6 +1,3 @@
-"""An AI Cell Run starts from the AI Cell context above it, lists its Result Tables afresh before every LLM step,
-and records them against its Cell and Run."""
-
 from conftest import ScriptedLLM, add_ai_cell, add_markdown_cell, run_of, tool_call
 
 from flood_agent.ai_cell_context import parse_system_prompt

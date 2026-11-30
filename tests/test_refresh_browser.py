@@ -1,5 +1,4 @@
-"""The Refresh control on a table Display's name line: where it shows, its busy state, its error, the
-in-place update and the "as of" text (ADR 0006). The endpoint itself is tested in test_refresh_table.py."""
+"""The endpoint itself is tested in test_refresh_table.py."""
 
 import re
 import sqlite3
@@ -81,18 +80,6 @@ def test_a_failed_refresh_shows_a_plain_error_and_keeps_the_table(build_agent, l
     expect(line.locator(".refresh-error")).to_contain_text("Only a single read-only SELECT")
     expect(page.locator(".display tbody tr")).to_have_count(2)
     expect(line.get_by_role("button", name="Refresh")).to_be_enabled()
-
-
-def test_a_table_with_no_stored_query_has_no_refresh_control(build_agent, live_page, monkeypatch):
-    agent, _, page, table = ask_for_recent_table(build_agent, live_page, monkeypatch)
-    with closing(sqlite3.connect(agent.tables.path)) as con, con:
-        con.execute("UPDATE result_tables SET sql=NULL, max_rows=NULL")
-    page.reload()
-    page.reload()
-    expect(page.locator(".display tbody tr")).to_have_count(2)
-    expect(page.locator(".display .table-name .name")).to_have_text(table)
-    expect(page.get_by_role("button", name="Refresh")).to_have_count(0)
-    expect(page.locator(".display .table-name .as-of")).to_be_hidden()
 
 
 def test_a_chart_reloads_its_rows_when_its_table_is_refreshed(build_agent, live_page, monkeypatch):

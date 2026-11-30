@@ -1,5 +1,3 @@
-"""Dev mode: shift the Telemetry Database's timestamps so its latest record is the current time."""
-
 import sqlite3
 
 from flood_agent.dev_tools import shift_to_now

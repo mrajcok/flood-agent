@@ -1,5 +1,3 @@
-"""The Traces / Live traces / Table info sliders along the top, driven in headless system Chrome."""
-
 from conftest import ScriptedLLM, table_script
 from playwright.sync_api import expect
 from test_notebook_browser import open_new_notebook, run_in_new_notebook

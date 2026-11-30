@@ -20,7 +20,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from flood_agent import dev_tools, lookup_tables, sign_in
-from flood_agent.agent import Agent, NotRefreshable, RefreshFailed, UserSpace
+from flood_agent.agent import Agent, RefreshFailed, UserSpace
 from flood_agent.ai_cell_context import without_stop_note
 from flood_agent.ai_cell_run import resolve_chart_data
 from flood_agent.catalog import TableExpired
@@ -84,9 +84,8 @@ def _sse(event: str, data: str) -> str:
 
 
 class DraftForm(BaseModel):
-    """What an AI or SQL Cell's form posts, as typed: an AI Cell's prompt, model, Effort, ticked Semantic Layer scope
-    boxes and whether the user has changed them by hand; a SQL Cell's query, command and table; either's row cap. Each
-    is "" (no box ticked) when not posted."""
+    """What an AI or SQL Cell's form posts, as typed. A field that is not posted is "" (for the scope boxes: none
+    ticked)."""
 
     prompt: str = ""
     model: str = ""
@@ -119,10 +118,9 @@ NOTEBOOK_COUNT_REFRESH = "/api/notebook-displays/{}/refresh"
 
 
 def live_event_sse(ev, key: str, live: LiveCounter, refreshable_counts: bool = True, notebook: bool = False) -> str | None:
-    """The SSE message a streamed event becomes in the live view (text, Displays, steps, flags, scope ticks), for
-    Notebook cells; None for the events a caller handles itself (Trace, end).
-    `key` names the cell in the ids of its live steps. Count Displays are only refreshable
-    (display_id); `notebook` says it is a cell's, which refreshes through the notebook endpoint."""
+    """The SSE message a streamed event becomes in a Notebook cell's live view; None for the events a caller handles
+    itself. `key` names the cell in the ids of its live steps. Count Displays are only refreshable (display_id);
+    `notebook` says it is a cell's, which refreshes through the notebook endpoint."""
     if isinstance(ev, TextDelta):
         return _sse("text", f'<span class="md-delta">{escape(ev.text)}</span>')  # markdown.js renders it
     if isinstance(ev, CountEvent):
@@ -180,9 +178,9 @@ Space = Annotated[UserSpace, Depends(_signed_in_space)]
 
 def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEntry] | None = None,
                dev: bool = False) -> FastAPI:
-    """Every page and API needs a User of `sign_in_config` to have signed in. The Model dropdown lists the Agent's model choices: the curated models, disabled when they cannot be used
-    here (no API key), then "No model" (Fake Mode, always selectable). The `picker` Canned Prompts show on the page only while it is selected.
-    `dev` (set by flood-agent-dev only) adds the button and endpoint that shift the Telemetry Database to now."""
+    """Every page and API needs a User of `sign_in_config` to have signed in. The `picker` Canned Prompts show only
+    while No model is selected. `dev` (set by flood-agent-dev only) adds the button and endpoint that shift the
+    Telemetry Database to now."""
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # One long-lived MCP server for the app; a server that can't start fails app startup.
@@ -214,9 +212,8 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     def refresh_in_progress_handler(request: Request, exc: RefreshInProgress):
         return JSONResponse({"detail": str(exc)}, 409)
 
-    @app.exception_handler(NotRefreshable)
     @app.exception_handler(RefreshFailed)
-    def refresh_failed_handler(request: Request, exc: NotRefreshable | RefreshFailed):
+    def refresh_failed_handler(request: Request, exc: RefreshFailed):
         return JSONResponse({"detail": str(exc)}, 422)
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -274,8 +271,6 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                 "canned_items": [{"prompt": c.prompt, "fails": c.fails_on_purpose, "follow": n > 0}
                                  for top in picker or [] for n, c in enumerate([top, *top.follow_ups])]}
 
-    # --- Notebooks -------------------------------------------------------------------------------------
-
     def settings_label(model: str, effort: str | None, max_rows: int) -> str:
         """The settings chip's text: "Claude Sonnet 5.5 · high · ≤ 1,000 rows"."""
         label = next((m["label"] for m in models if m["id"] == model), model)
@@ -314,7 +309,6 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         return as_of if as_of > run["finished_at"] else None
 
     def markdown_view(space: UserSpace, cell: MarkdownCell) -> dict:
-        """What a Markdown Cell's template needs: its text, its Send to AI tick and its embedded Displays."""
         embedded = cell.draft.displays
         tables = {d["table"] for d in embedded}
         expired = tables - space.tables.live_among(tables)
@@ -325,8 +319,6 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
 
     def runnable_view(cell: AiCell | SqlCell, run: dict | None, starting: bool, stale: bool, model: str, effort: str,
                       **fields) -> dict:
-        """What an AI or SQL Cell's template needs whatever its kind: its Draft (`fields`, the kind's own), its chip,
-        and its latest Run's number and status."""
         view = {
             "id": cell.id, "notebook_id": cell.notebook_id, "prompt": "", "sql": "", "command": "", "table": "",
             **fields, "model": model, "effort": effort, "max_rows": cell.run_settings.max_rows,
@@ -613,8 +605,6 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         """Stop a running cell now; its stream still ends. Does nothing if it already ended."""
         space.notebooks.stop_cell(notebook_id, cell_id)
 
-    # --- Settings --------------------------------------------------------------------------------------
-
     def settings_page(request: Request, space: UserSpace, error: str = ""):
         return TEMPLATES.TemplateResponse(
             request, "settings.html", {"user": request.state.user, "key": space.public_keys.get(), "error": error},
@@ -749,7 +739,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     def refresh_result_table(space: Space, result_table: str):
         """Refresh a Result or Saved Table: run its stored query again and replace it under the same name.
         Plain HTTP, never an MCP tool; the LLM is not involved. 404 unknown, 410 expired, 409 already
-        refreshing, 422 not refreshable or the query failed (the table is then unchanged). Returns the
+        refreshing, 422 the query failed (the table is then unchanged). Returns the
         refreshed table's metadata."""
         try:
             table = space.refresh_table(result_table)
@@ -795,8 +785,6 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
 
     @app.get("/api/results/{result_table}/download-options")
     def download_options(space: Space, result_table: str):
-        """Whether the table is restricted, the Telemetry tables that make it so with their Restricted Columns,
-        whether its origin is unknown, and the User's Public Key, for the Display's download dialog."""
         try:
             restriction = space.tables.restriction(space.tables[result_table])
         except KeyError:

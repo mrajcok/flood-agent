@@ -1,8 +1,5 @@
-"""Context Usage: the share of the model's context window an AI Cell's context occupies (see GLOSSARY.md).
-
-The number is the provider's token count for the latest LLM call; the window comes from config.
-The page shows it as "187k tokens of 1M" with a bar that turns amber at 40% and red at 70%.
-"""
+"""Context Usage (see GLOSSARY.md): the provider's token count for the latest LLM call, against the model's context
+window from config."""
 
 AMBER_AT = 0.40
 RED_AT = 0.70

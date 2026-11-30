@@ -1,5 +1,3 @@
-"""What the LLM is sent for describe_table, show_table and show_chart outcomes, as exact strings (byte-identical
-to before these tools went through the tool outcome codec)."""
 import json
 
 import pytest

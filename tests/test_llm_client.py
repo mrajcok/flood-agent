@@ -1,6 +1,3 @@
-"""OpenRouterClient against a stubbed HTTP stream (httpx.MockTransport): parsing, usage/cost,
-and mid-stream failures."""
-
 import json
 
 import httpx

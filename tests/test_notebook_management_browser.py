@@ -1,5 +1,3 @@
-"""Notebook management in a real browser: rename, delete, search, hiding the sidebar and the view toggles."""
-
 import re
 
 from conftest import ScriptedLLM, add_below, table_script, tool_call

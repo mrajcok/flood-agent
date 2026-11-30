@@ -1,6 +1,3 @@
-"""Choosing a model from the curated list: it travels with the prompt, is validated, picks the client,
-shows in the Trace and sets the meter's window."""
-
 import re
 
 import pytest
@@ -14,7 +11,6 @@ SONNET, GLM = "anthropic/claude-sonnet-5.5", "z-ai/glm-5.3"
 
 
 def finished_page(client, **data):
-    """Run a cell and return its page after the run."""
     nb, cell, _ = ask(client, "hello", **data)
     return client.get(f"/n/{nb}/cells/{cell}").text
 

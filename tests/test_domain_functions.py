@@ -1,5 +1,3 @@
-"""Ocient string functions for domain names, with SQLite stand-ins in dev."""
-
 from pathlib import Path
 
 import pytest

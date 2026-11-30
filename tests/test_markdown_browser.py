@@ -1,5 +1,3 @@
-"""The LLM's reply text is shown as rendered, sanitised Markdown, live and after reloading the notebook."""
-
 from conftest import ScriptedLLM, last_tool_result, tool_call
 from playwright.sync_api import expect
 from test_notebook_browser import run_in_new_notebook

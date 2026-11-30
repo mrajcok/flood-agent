@@ -1,6 +1,3 @@
-"""The Notebook module: Notebook and Cell lifecycle, Drafts, the running Cell and its errors, on real Notebook storage
-and a real Table Catalog (no HTTP client, no MCP server)."""
-
 import asyncio
 import sqlite3
 from contextlib import closing
@@ -74,7 +71,7 @@ def test_a_cell_of_another_notebook_is_unknown_here(notebook_parts):
         for cell in (theirs, "nope"):
             with pytest.raises(UnknownCell):
                 operation(cell)
-    assert ids(parts, other) == [theirs]  # untouched
+    assert ids(parts, other) == [theirs]
     assert issubclass(UnknownCell, KeyError)
 
 
@@ -223,17 +220,15 @@ def test_a_new_ai_cell_starts_with_the_settings_last_run(notebook_parts):
     assert nbs.cell(other, nbs.add_cell(other, AI)).draft == AiDraft("", AiRunSettings(model, "low", 77))
 
 
-def test_without_an_api_key_new_cells_and_old_cells_with_no_model_are_no_model(notebook_parts):
+def test_without_an_api_key_new_cells_are_no_model(notebook_parts):
     with_key = notebook_parts()
     nb = with_key.notebooks.create_notebook()
     first = with_key.notebooks.add_cell(nb, AI)
     finish(with_key, first, "q", {"model": with_key.notebooks.cell(nb, first).draft.settings.model,
-                                  "effort": "low", "max_rows": 77})
+                                  "effort": "low", "max_rows": 77, "scope": []})
     nbs = notebook_parts(api_key=False).notebooks  # the same database, with no API key
     again = nbs.cell(nb, nbs.add_cell(nb, AI)).draft.settings
     assert again.model == NO_MODEL and again.max_rows == 77  # the last model cannot be used here; the row cap stays
-    old = with_key.store.add_cell(nb, AI, {"prompt": "from before models were stored"})
-    assert nbs.cell(nb, old).draft.settings.model == NO_MODEL
 
 
 def test_a_new_sql_cell_starts_with_the_row_cap_last_run_and_the_sql_given(notebook_parts):
@@ -305,7 +300,7 @@ def result_table(parts, owner: CellRun, name: str, sources: frozenset[str] | Non
     with closing(sqlite3.connect(parts.results_db)) as con, con:
         con.execute(f"CREATE TABLE {name} (x INTEGER)")
         con.execute(f"INSERT INTO {name} VALUES (1)")
-    parts.tables.register_for(owner, name, sources=sources)
+    parts.tables.register_for(owner, name, sql="SELECT 1", max_rows=1, sources=sources)
 
 
 def cell_with_tables(parts, nb, tag: str = "") -> str:
@@ -392,7 +387,7 @@ def test_deleting_earlier_tables_drops_only_earlier_runs_rt_tables(notebook_part
 def answered_ai_cell(parts, nb) -> str:
     """An AI Cell whose latest Run answered "The answer." with table Displays of rt_a and rt_b."""
     cell = parts.notebooks.add_cell(nb, AI)
-    run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10})
+    run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10, "scope": []})
     for name in ("rt_a", "rt_b"):
         result_table(parts, CellRun(cell, run_id), name)
     parts.store.add_step(run_id, [({"role": "assistant", "content": "The answer."},
@@ -445,7 +440,7 @@ def test_copy_to_markdown_cell_inserts_the_answer_below_and_saves_the_tables_nam
 
 def ran_with_context(parts, cell, fingerprint: str) -> None:
     """Record a finished Run of an AI Cell as sent a context with this fingerprint, as the AI Cell Run module would."""
-    run_id = parts.store.start_run(cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10}, fingerprint)
+    run_id = parts.store.start_run(cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10, "scope": []}, fingerprint)
     parts.store.finish_run(run_id, "ok")
 
 

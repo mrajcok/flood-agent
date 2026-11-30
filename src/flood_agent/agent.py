@@ -1,10 +1,3 @@
-"""The Agent: builds each User's parts (Notebook storage, the Table Catalog, Table Replacement, the Run modules and the
-Notebook module, `notebooks`, and the query runner, `queries`) and supervises the one MCP connection they share.
-`Agent.for_user` gives what it does for one User (`UserSpace`), Refresh and row reads included.
-
-The LLM client is injected.
-"""
-
 import asyncio
 import logging
 import sys
@@ -35,10 +28,6 @@ from flood_agent.tool_outcome import Counted, Failed, Stopped
 from flood_agent.users import UserDatabases, user_databases
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
-
-
-class NotRefreshable(Exception):
-    """The table has no stored query, so Refresh cannot run it."""
 
 
 class RefreshFailed(Exception):
@@ -85,9 +74,8 @@ class Parts:
 
 def build_parts(config: AgentConfig, user: str, semantic_layer: SemanticLayer, client_for: ClientFactory,
                 connection: ConnectionProvider, started: Callable[[], bool]) -> Parts:
-    """Build Notebook storage, the Public Key store, the query runner, the Table Catalog, Table Replacement, the Run modules and the Notebook
-    module for `user`, wired together over that User's databases (created if missing). `connection` and `started` are
-    the MCP connection the AI Cell Runs use and whether it is up."""
+    """Builds `user`'s parts over that User's databases, creating them if missing. `connection` and `started` are the
+    MCP connection the AI Cell Runs use and whether it is up."""
     databases = user_databases(config.users_dir, user)
     store = NotebookStore(databases.app_db, config.clock)
     # The runner asks for the readable set only when it queries, by which time the Catalog below exists.
@@ -122,7 +110,6 @@ class UserSpace:
         self._refreshing_lock = threading.Lock()
 
     def clean_up(self) -> None:
-        """The startup cleanup: expired and orphaned tables, and Runs the app left running."""
         self.tables.sweep()
         # A Run still running now was cut off by the app being killed. One app process per User's databases, so
         # none of these is really in progress (eval runs and the caching smoke test use their own directory).
@@ -138,9 +125,8 @@ class UserSpace:
         await self._ai_cells.aclose()
 
     def fetch_rows(self, result_table: str, columns: list[str] | None = None, **page_args) -> dict:
-        """Internal data path used by the row-JSON endpoint. Not an LLM tool.
-
-        Adds per-column display formats from the Semantic Layer."""
+        """The row-JSON endpoint's data path, with each column's display format from the Semantic Layer. Never an LLM
+        tool (ADR 0001)."""
         table = self.tables[result_table]
         data = self.queries.fetch_rows(table.name, columns, **page_args)
         data["formats"] = self.semantic_layer.column_formats(data["columns"])
@@ -153,12 +139,10 @@ class UserSpace:
         it under the same name (ADR 0006), through table replacement: any failure leaves the table, its rows and
         its catalog row as they were.
 
-        KeyError if unknown, `TableExpired` if no longer live, `NotRefreshable` if it has no stored query,
+        KeyError if unknown, `TableExpired` if no longer live,
         `RefreshInProgress` if it is already being refreshed, `RefreshFailed` (with a plain message) if the
         query is rejected or fails. A plain call, not an MCP tool: no rows reach the LLM (ADR 0001)."""
         table = self.tables[name]
-        if table.sql is None or table.max_rows is None:
-            raise NotRefreshable(f"{table.name} has no stored query, so it cannot be refreshed.")
         try:
             return self.replacement.replace(table.name, table.sql, table.max_rows).table
         except ReplacementFailed as e:
@@ -266,7 +250,7 @@ class Agent:
                 raise RuntimeError("Agent not started")
             if not connection.alive:
                 replacement = McpConnection(self.transport())
-                await connection.aclose()  # reap the dead one
+                await connection.aclose()
                 await replacement.start()
                 self._connection = replacement
                 connection = replacement
@@ -293,9 +277,7 @@ class Agent:
         await self.aclose()
 
     def server_settings(self) -> ServerSettings:
-        """What the MCP server is launched with."""
-        # Static settings only. The User and the row cap travel in each call's `_meta`, not here
-        # and not as tool arguments, so the LLM can't choose them.
+        """What the MCP server is launched with: static settings only (ADR 0002)."""
         return ServerSettings(
             telemetry_db=self.config.telemetry_db,
             users_dir=self.config.users_dir,

@@ -1,5 +1,3 @@
-"""The Tables dialog, driven in headless system Chrome."""
-
 import pytest
 from conftest import ScriptedLLM
 from playwright.sync_api import expect

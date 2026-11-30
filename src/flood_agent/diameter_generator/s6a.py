@@ -37,7 +37,6 @@ def _identifiers(subscriber: Subscriber) -> dict:
 
 
 def _mme_request(world: World, subscriber: Subscriber, command: int, mme: Node, stime: int) -> Record:
-    """One request from an MME to the Subscriber's HSS."""
     columns = _identifiers(subscriber)
     if command in (AIR, ULR):
         columns["visited_plmn_id"] = subscriber.visited.plmn
@@ -92,7 +91,6 @@ def _move_event(world: World, subscriber: Subscriber, mme: Node, stime: int) -> 
 
 
 def _one_request(send: Callable[[World, Subscriber, int, Node, int], object], command: int) -> Event:
-    """The event of one request, sent by `send`."""
 
     def event(world: World, subscriber: Subscriber, mme: Node, stime: int) -> tuple[Node, int]:
         send(world, subscriber, command, mme, stime)

@@ -31,7 +31,6 @@ def is_result_table_name(name: str) -> bool:
 
 
 def quote(identifier: str) -> str:
-    """`identifier` as a quoted SQL identifier."""
     return '"' + identifier.replace('"', '""') + '"'
 
 

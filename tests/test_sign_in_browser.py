@@ -1,5 +1,4 @@
-"""The sign-in page and the header's Sign out, driven in headless system Chrome. The rules of signing in are tested in
-test_sign_in.py."""
+"""The rules of signing in are tested in test_sign_in.py."""
 
 from conftest import TEST_PASSWORD, TEST_USER
 from playwright.sync_api import expect

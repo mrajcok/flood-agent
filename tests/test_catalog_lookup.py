@@ -1,5 +1,3 @@
-"""The Table Catalog's Lookup Table operations: add (with Overwrite), replace, and rows as text."""
-
 import sqlite3
 
 import pytest

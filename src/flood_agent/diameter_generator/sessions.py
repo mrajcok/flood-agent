@@ -38,7 +38,6 @@ Servers = tuple[tuple[int, Node], ...]  # each interface, with the server the PC
 
 
 def _nodes(world: World) -> tuple[Node, Servers]:
-    """The PCEF, PCRF and OCS of the home network."""
     hss = world.home.hss
     subnet = subnet_of(hss.ip)
 

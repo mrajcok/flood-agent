@@ -1,5 +1,3 @@
-"""The Notebook page in a real browser: creating a notebook, running, stopping and the settings chip."""
-
 import re
 
 from conftest import GatedLLM, ScriptedLLM, add_ai_cell, add_below, last_tool_result, tool_call
@@ -25,7 +23,6 @@ def run(cell):
 
 
 def tick(cell, *boxes):
-    """Tick the Cell's Semantic Layer boxes with these labels."""
     for box in boxes:
         cell.get_by_label(box, exact=True).check()
 

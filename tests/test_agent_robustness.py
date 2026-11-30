@@ -1,6 +1,4 @@
-"""Agent turn robustness: bad LLM tool arguments, partial failures, atomic history, MCP
-subprocess teardown, Result Table ownership in show_*. Scripted LLM; tests marked `subprocess`
-run a real MCP server process, the rest an in-process one."""
+"""Tests marked `subprocess` run a real MCP server process, the rest an in-process one."""
 
 import asyncio
 import json
@@ -129,7 +127,7 @@ async def test_a_run_left_running_by_a_killed_app_is_failed_at_the_next_start(ma
     killed = await make_agent(ScriptedLLM())
     nb = killed.notebooks.create_notebook()
     cut_off = add_ai_cell(killed, nb, prompt="hi")
-    notebook_store.start_run(cut_off, "hi", {"model": "m", "effort": None, "max_rows": 10}, "f")  # never finished
+    notebook_store.start_run(cut_off, "hi", {"model": "m", "effort": None, "max_rows": 10, "scope": []}, "f")  # never finished
 
     llm = ScriptedLLM([TextChunk("ok")])
     restarted = await make_agent(llm)  # a new app on the same app database
@@ -337,7 +335,6 @@ def show_args(tool, name):
 
 @pytest.mark.parametrize("tool", ["show_table", "show_chart"])
 async def test_show_tools_display_another_notebooks_live_result_table(make_agent, tool):
-    """ADR 0003: any notebook may show any live Result Table by name."""
     llm = ScriptedLLM()
     agent = await make_agent(llm)
     elsewhere = await first_notebook_table(agent, llm)

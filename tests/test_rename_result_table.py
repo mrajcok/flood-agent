@@ -1,5 +1,4 @@
-"""Renaming a Result Table through the settings route: Displays and queries follow the new name. The naming and
-Retention rules are tested on the Table Catalog (test_catalog_rename.py)."""
+"""The naming and Retention rules are tested on the Table Catalog (test_catalog_rename.py)."""
 
 
 import pytest

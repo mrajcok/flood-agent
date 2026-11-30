@@ -1,5 +1,3 @@
-"""The Settings page, where a User keeps their one Public Key."""
-
 import logging
 import re
 

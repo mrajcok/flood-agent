@@ -1,5 +1,3 @@
-"""The Notebook page's HTTP/SSE adapter: create, open, run and stop AI Cells."""
-
 import re
 import threading
 import time
@@ -240,7 +238,7 @@ def test_the_stored_status_alone_says_whether_a_cell_is_running(build_agent, web
     agent = build_agent(ScriptedLLM())
     client = web_client(agent)
     nb, cell = new_notebook(client)
-    run = notebook_store.start_run(cell, "p", {"model": SONNET, "effort": None, "max_rows": 1000}, "f")
+    run = notebook_store.start_run(cell, "p", {"model": SONNET, "effort": None, "max_rows": 1000, "scope": []}, "f")
     assert POLLS in client.get(f"/n/{nb}/cells/{cell}").text
 
     notebook_store.finish_run(run, "ok")
@@ -251,7 +249,7 @@ def test_a_cell_cut_off_by_a_killed_app_shows_as_failed_after_a_restart(build_ag
     killed = build_agent(ScriptedLLM())
     client = web_client(killed)
     nb, cell = new_notebook(client)
-    notebook_store.start_run(cell, "p", {"model": SONNET, "effort": None, "max_rows": 1000}, "f")  # never finished
+    notebook_store.start_run(cell, "p", {"model": SONNET, "effort": None, "max_rows": 1000, "scope": []}, "f")  # never finished
 
     page = web_client(build_agent(ScriptedLLM())).get(f"/n/{nb}/cells/{cell}").text
     assert POLLS not in page
@@ -311,4 +309,4 @@ def test_deleting_a_notebook_while_a_cell_runs_is_409(build_agent, web_client):
     assert refused.status_code == 409 and "running" in refused.json()["detail"]
     client.post(f"/n/{nb}/cells/{cell}/stop")
     reader.join(5)
-    assert client.get(f"/n/{nb}").status_code == 200  # still there
+    assert client.get(f"/n/{nb}").status_code == 200

@@ -1,5 +1,3 @@
-"""A Result Table's user-editable name and retention, at the HTTP seam."""
-
 import re
 
 from conftest import DAY, Clock, ScriptedLLM, ask, last_tool_result, tool_call

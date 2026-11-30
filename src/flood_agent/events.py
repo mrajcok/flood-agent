@@ -1,6 +1,3 @@
-"""The events a Cell Run streams to the page (and to harnesses such as the eval runner): text, Displays,
-Trace entries, errors and the end. Shared by the Agent's AI Cell loop and SQL Cell Runs."""
-
 from dataclasses import dataclass, field
 
 
@@ -32,8 +29,8 @@ class CountEvent:
 
 @dataclass
 class TraceEntry:
-    """Trace data for ticket #10 to pick up. `query_error` carries the raw SQLite error,
-    which is never sent to the LLM, next to the sanitised error the LLM did see."""
+    """`query_error` carries the raw SQLite error, which is never sent to the LLM, next to the sanitised error the
+    LLM did see."""
 
     kind: str
     sql: str | None = None

@@ -1,6 +1,3 @@
-"""Gx and Gy sessions, and which Subscriber held a flow's client IP: seen through `generate()`, the
-database and the shipped Semantic Layer."""
-
 import shutil
 import sqlite3
 from itertools import pairwise

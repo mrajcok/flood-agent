@@ -51,7 +51,6 @@
          return days === undefined ? '' : FloodFormat.formatRetention(days);
        },
        expiresIn(name) {
-         /* '' without a Retention. */
          const ms = this.tables.expires_in_ms[name];
          return ms === undefined ? '' : FloodFormat.formatExpiresIn(ms);
        },

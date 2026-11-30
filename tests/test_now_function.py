@@ -1,5 +1,3 @@
-"""now(): the current time in epoch ms, available to the LLM's SQL so it never writes absolute timestamps."""
-
 import time
 
 from flood_agent.mcp_server import ServerSettings

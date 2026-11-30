@@ -2,9 +2,11 @@
 
 import pytest
 
+from flood_agent.tool_outcome import Counted, Failed
+
 
 def test_returns_the_count(query_runner):
-    assert query_runner().count("SELECT COUNT(*) FROM flows") == {"success": True, "count": 3}
+    assert query_runner().count("SELECT COUNT(*) FROM flows") == Counted(3)
 
 
 @pytest.mark.parametrize(
@@ -17,19 +19,20 @@ def test_returns_the_count(query_runner):
         "SELECT (SELECT bytes FROM flows LIMIT 1) AS count",
         "SELECT COUNT(*), 1 FROM flows",  # two columns
         "SELECT COUNT(*) FROM flows GROUP BY dport",  # several rows
-        "SELECT sip || COUNT(*) FROM flows",  # not an integer
-        "DROP TABLE flows",
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport",  # no row
+        "SELECT sip || COUNT(*) FROM flows",  # not the count form
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT 'a'",  # one row, not an integer
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT -1",  # a negative one
     ],
 )
 def test_rejects_anything_but_one_integer_count(query_runner, sql):
-    result = query_runner().count(sql)
-    assert result["success"] is False
-    assert "count" not in result
+    failed = query_runner().count(sql)
+    assert isinstance(failed, Failed) and failed.kind == "wrong_count_shape"
 
 
 def test_sqlite_error_keeps_raw_error(query_runner):
     result = query_runner().count("SELECT COUNT(*) FROM nope")
-    assert result["success"] is False and "raw_error" in result
+    assert isinstance(result, Failed) and result.raw_error == "no such table: nope"
 
 
 async def test_agent_turn_gives_llm_the_count_and_creates_no_result_table(make_agent):

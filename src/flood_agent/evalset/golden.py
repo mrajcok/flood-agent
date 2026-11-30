@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from flood_agent.queries import QueryRunner
+from flood_agent.tool_outcome import ResultTableMade
 
 GOLDEN_PATH = Path(__file__).parent / "golden.yaml"
 
@@ -33,10 +34,10 @@ def run_reference(telemetry_db: Path, scratch_results_db: Path, sql: str) -> tup
     """Run reference SQL the way the LLM's SQL runs, but with no time limit or row cap and no Result Table readable."""
     runner = QueryRunner(telemetry_db, scratch_results_db, math.inf, set, lambda name: None, lambda name: False)
     made = runner.run(sql, sys.maxsize)
-    if not made["success"]:
-        raise RuntimeError(f"Reference SQL failed: {made.get('raw_error', made['error'])}")
+    if not isinstance(made, ResultTableMade):
+        raise RuntimeError(f"Reference SQL failed: {made.full_error}")
     try:
-        columns, rows = runner.all_rows(made["result_table"])
+        columns, rows = runner.all_rows(made.result_table)
         return columns, list(rows)
     finally:
-        runner.drop(made["result_table"])
+        runner.drop(made.result_table)

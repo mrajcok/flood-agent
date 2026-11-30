@@ -3,8 +3,10 @@
 from pathlib import Path
 
 import pytest
+from conftest import table_made
 
 from flood_agent.semantic_layer import SemanticLayer
+from flood_agent.tool_outcome import Counted
 
 FUNCTIONS = ("ENDSWITH", "STARTSWITH", "SPLIT_PART", "REGEXP_SUBSTR", "REGEXP_COUNT", "REVERSE")
 
@@ -15,9 +17,8 @@ def value(query_runner):
     runner = query_runner()
 
     def _value(expr):
-        made = runner.run(f"SELECT {expr}", max_rows=1)
-        assert made["success"], made
-        return next(runner.all_rows(made["result_table"])[1])[0]
+        table = table_made(runner.run(f"SELECT {expr}", max_rows=1)).result_table
+        return next(runner.all_rows(table)[1])[0]
 
     return _value
 
@@ -72,7 +73,7 @@ def test_a_non_text_argument_returns_null(value, expr):
 
 def test_the_functions_work_on_any_text_column(query_runner, value):
     result = query_runner().count("SELECT COUNT(*) FROM flows WHERE STARTSWITH(sip, '1')")
-    assert result["success"] and result["count"] >= 1
+    assert isinstance(result, Counted) and result.count >= 1
     assert value("(SELECT REVERSE(sip) FROM flows LIMIT 1)") is not None
 
 

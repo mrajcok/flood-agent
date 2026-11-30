@@ -24,6 +24,7 @@ from conftest import (
     empty_copy,
     last_tool_result,
     register_table,
+    table_made,
     tool_call,
 )
 from test_public_key import ED25519, ED25519_FINGERPRINT
@@ -564,7 +565,7 @@ def test_while_a_table_is_replaced_its_record_covers_both_the_old_rows_and_the_n
     monkeypatch.setattr(agent.queries, "swap", look_then_swap)
     rerun(agent, table, new)
     assert during == [BY_DIAMETER, BY_DIAMETER]
-    assert derived[0]["sources"] == {"diameter"}
+    assert table_made(derived[0]).sources == {"diameter"}
 
 
 def test_a_replacement_between_unrestricted_and_unknown_rows_is_unknown_while_it_swaps(client, agent, monkeypatch):
@@ -617,7 +618,7 @@ def test_a_source_cannot_be_replaced_between_a_query_reading_it_and_its_record(a
 
     result = query_runner(agent.tables.readable, recorded=recorded).run(f"SELECT v FROM {source}", 50)
     replacing.join()
-    assert result["sources"] == {"diameter"}
+    assert table_made(result).sources == {"diameter"}
     assert origin(client, source) == PLAIN
 
 
@@ -701,7 +702,6 @@ def test_every_shipped_query_that_opens_diameter_comes_out_restricted_and_the_ot
 
 def run_cell_directly(agent, sql: str) -> str:
     """Make a Result Table from `sql`, LIMIT and all, through the query runner both Cell kinds use."""
-    result = agent.queries.run(sql, 10)
-    assert result["success"], result.get("raw_error")
-    register_table(agent.tables, result["result_table"], sources=result["sources"])
-    return result["result_table"]
+    result = table_made(agent.queries.run(sql, 10))
+    register_table(agent.tables, result.result_table, sources=result.sources)
+    return result.result_table

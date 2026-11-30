@@ -1,4 +1,5 @@
-"""The tool outcome codec: what an MCP tool call produced, as one typed value.
+"""The tool outcome codec: what an MCP tool call produced, as one typed value. The query runner reports what a query
+did as these values too.
 
 The MCP server `encode`s an outcome to the text it returns; the Agent `decode`s that text once and
 branches on the outcome's kind. `project` builds what the LLM is sent (the Query Metadata JSON), field by
@@ -7,24 +8,28 @@ only the Agent needs (`raw_error`, `executed_sql`, the raw text of unreadable co
 `internal` part of the wire format that no projection reads; they reach only the Trace.
 """
 import json
-from dataclasses import dataclass, fields
-from typing import Any
+from dataclasses import Field, dataclass, field, fields
+from typing import Any, Literal
 
 from flood_agent.table_sources import Sources, from_names
 
 UNREADABLE = "The tool returned an unreadable result."
+# Field metadata for the fields that are not public on the wire.
+_INTERNAL = {"wire": "internal"}  # crosses in the `internal` part
+_IN_PROCESS = {"wire": "never"}  # never crosses the wire
 
 
 @dataclass(frozen=True)
 class ResultTableMade:
-    """A query made a Result Table. `truncated_to` and `note` are set together, only when rows were cut."""
+    """A query made a Result Table. `truncated_to` is set only when rows were cut; `note`, the tool result's wording
+    about the cut, only with it."""
     result_table: str
     columns: list
     row_count: int
     truncated_to: int | None = None
     note: str | None = None
-    executed_sql: str | None = None  # internal: the CTAS that ran
-    sources: Sources = None  # internal, for the Table Catalog
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)  # the CTAS that ran
+    sources: Sources = field(default=None, metadata=_INTERNAL)  # for the Table Catalog
 
 
 @dataclass(frozen=True)
@@ -67,21 +72,38 @@ class AlreadyInScope:
     table: str
 
 
-@dataclass(frozen=True)
-class Failed:
-    """`error` is value-free and safe for the LLM. The rest is internal (Trace only)."""
+FailureKind = Literal["wrong_count_shape", "table_gone", "other"]
+"""What a caller decides on: a count that is not one number, or a query reading a table that is not there to read."""
+
+
+class _Unsuccessful:
+    """What the outcomes of a call that gave no result share."""
     error: str
-    raw_error: str | None = None
-    executed_sql: str | None = None
-    raw_content: str | None = None  # the undecodable text, when that is why this failed
+    raw_error: str | None
+
+    @property
+    def full_error(self) -> str:
+        """The raw error if there is one, else the value-free one. For the user and the logs, never the LLM."""
+        return self.raw_error or self.error
 
 
 @dataclass(frozen=True)
-class Stopped:
-    """The user's Stop ended the call (`from_query_result` makes it from a stopped query)."""
+class Failed(_Unsuccessful):
+    """`error` is value-free and safe for the LLM. `kind` stays in this process: it is never encoded or projected.
+    The rest is internal (Trace only)."""
+    error: str
+    raw_error: str | None = field(default=None, metadata=_INTERNAL)
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)
+    raw_content: str | None = field(default=None, metadata=_INTERNAL)  # the undecodable text, when that is why
+    kind: FailureKind = field(default="other", metadata=_IN_PROCESS)
+
+
+@dataclass(frozen=True)
+class Stopped(_Unsuccessful):
+    """The user's Stop ended the call."""
     error: str = "Stopped by the user."
-    raw_error: str | None = None
-    executed_sql: str | None = None
+    raw_error: str | None = field(default=None, metadata=_INTERNAL)
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)
 
 
 ScopeAnswer = TableAdded | AlreadyInScope
@@ -89,7 +111,6 @@ ScopeAnswer = TableAdded | AlreadyInScope
 
 Outcome = ResultTableMade | Counted | TableDescribed | DisplayMade | ScopeRequested | ScopeAnswer | Failed | Stopped
 
-_INTERNAL = {"raw_error", "executed_sql", "raw_content", "sources"}
 _KINDS: dict[str, type] = {
     "result_table_made": ResultTableMade, "counted": Counted, "table_described": TableDescribed,
     "display_made": DisplayMade, "scope_requested": ScopeRequested, "failed": Failed, "stopped": Stopped,
@@ -100,14 +121,18 @@ _KIND_OF = {cls: kind for kind, cls in _KINDS.items()}
 def encode(outcome: Outcome) -> str:
     """The text an MCP tool returns for this outcome."""
     public, internal = {}, {}
-    for f in fields(outcome):
+    for f in _wire_fields(outcome):
         value = getattr(outcome, f.name)
         if value is None:
             continue
         if isinstance(value, frozenset):
             value = sorted(value)
-        (internal if f.name in _INTERNAL else public)[f.name] = value
+        (internal if f.metadata == _INTERNAL else public)[f.name] = value
     return json.dumps({"outcome": _KIND_OF[type(outcome)], **public, "internal": internal})
+
+
+def _wire_fields(outcome: Outcome | type) -> list[Field]:
+    return [f for f in fields(outcome) if f.metadata != _IN_PROCESS]
 
 
 def decode(text: str) -> Outcome:
@@ -132,8 +157,8 @@ def _decode(text: str) -> Outcome:
     if not isinstance(internal, dict):
         raise TypeError("internal")
     values = {}
-    for f in fields(cls):
-        source = internal if f.name in _INTERNAL else wire
+    for f in _wire_fields(cls):
+        source = internal if f.metadata == _INTERNAL else wire
         if f.name in source:
             value = source[f.name]
             expected = _TYPES[f.name]
@@ -153,19 +178,14 @@ def _sources(wire: list) -> Sources:
     return sources
 
 
-def from_query_result(result: dict) -> Outcome:
-    """The outcome of a `QueryRunner.run` / `count` result dict. Only the fields a kind names are
-    copied, so a stray key in the dict goes nowhere."""
-    if result.get("success"):
-        if "count" in result:
-            return Counted(result["count"])
-        return ResultTableMade(
-            result["result_table"], result["columns"], result["row_count"],
-            result.get("truncated_to"), result.get("note"), result.get("executed_sql"),
-            result["sources"],
-        )
-    kind = Stopped if result.get("stopped") else Failed
-    return kind(result["error"], result.get("raw_error"), result.get("executed_sql"))
+def query_metadata(made: ResultTableMade) -> dict:
+    """The Query Metadata of a Result Table made: the fields of it that may reach the LLM (ADR 0001). The tool result
+    and the SQL Cell's message are both built from this, so its keys and their order are part of what the LLM is
+    sent."""
+    metadata = {"result_table": made.result_table, "columns": made.columns, "row_count": made.row_count}
+    if made.truncated_to is not None:
+        metadata["truncated_to"] = made.truncated_to
+    return metadata
 
 
 def project(outcome: Outcome) -> str:
@@ -180,10 +200,9 @@ def project(outcome: Outcome) -> str:
         case ScopeRequested():
             raise TypeError("a ScopeRequested is answered by the Agent before anything is projected")
         case ResultTableMade():
-            view: dict = {"success": True, "result_table": outcome.result_table, "columns": outcome.columns,
-                          "row_count": outcome.row_count}
+            view: dict = {"success": True} | query_metadata(outcome)
             if outcome.truncated_to is not None:
-                view |= {"truncated_to": outcome.truncated_to, "note": outcome.note}
+                view["note"] = outcome.note
         case Counted():
             view = {"success": True, "count": outcome.count}
         case TableDescribed():

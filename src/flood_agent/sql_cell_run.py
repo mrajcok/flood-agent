@@ -29,6 +29,7 @@ from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
 from flood_agent.queries import QueryRunner
 from flood_agent.show_commands import ShowFailed, run_show
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
+from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped, query_metadata
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -87,25 +88,20 @@ class _Count:
 
 @dataclass
 class _TableMade:
-    name: str
-    columns: list[dict]
-    row_count: int
-    truncated_to: int | None
+    made: ResultTableMade
     status: RunStatus = "ok"
     error = None
 
     def saved(self) -> dict:  # the columns are the table's, not the Run's
-        return {"table": self.name, "row_count": self.row_count, "truncated_to": self.truncated_to}
+        return {"table": self.made.result_table, "row_count": self.made.row_count,
+                "truncated_to": self.made.truncated_to}
 
     def detail(self) -> str:
-        meta: dict = {"result_table": self.name, "columns": self.columns, "row_count": self.row_count}
-        if self.truncated_to:
-            meta["truncated_to"] = self.truncated_to
-        return f"Query Metadata: {json.dumps(meta)}"
+        return f"Query Metadata: {json.dumps(query_metadata(self.made))}"
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
-        names = [c["name"] for c in self.columns]
-        return [("table", self.name, {"columns": names})], [DisplayEvent("table", self.name, names)]
+        name, names = self.made.result_table, [c["name"] for c in self.made.columns]
+        return [("table", name, {"columns": names})], [DisplayEvent("table", name, names)]
 
 
 def _refused(text: str) -> "_Failed":
@@ -231,39 +227,40 @@ class SqlCellRuns:
                 return _refused(str(e))
             return _ShowRows(names, rows, command)
 
-        def failure(error: str, raw_error: str | None = None, stopped: bool = False) -> _Outcome:
-            if stopped:
+        def failure(outcome: Failed | Stopped) -> _Outcome:
+            if isinstance(outcome, Stopped):
                 return _Stopped()
-            raw = raw_error or error
-            log.warning("SQL Cell %s failed: %s", owner.cell_id, raw)
-            return _Failed(error, raw)
+            log.warning("SQL Cell %s failed: %s", owner.cell_id, outcome.full_error)
+            return _Failed(outcome.error, outcome.full_error)
 
         if queries.looks_like_count(sql):
-            counted = self.runner.count(sql, stop)
-            if counted["success"]:
-                return _Count(counted["count"])
-            if counted.get("stopped") or counted["error"] != queries.COUNT_GUIDANCE:  # only the wrong shape falls back to a table
-                return failure(counted["error"], counted.get("raw_error"), bool(counted.get("stopped")))
+            match self.runner.count(sql, stop):
+                case Counted(count=count):
+                    return _Count(count)
+                case Failed(kind="wrong_count_shape"):
+                    pass  # only the wrong shape falls back to a table
+                case failed:
+                    return failure(failed)
         title = queries.shorten_sql(sql)
         if prior is not None:  # a re-run: new rows under the same name, all or nothing
             try:
                 done = self.replacement.replace(prior.name, sql, max_rows, stop=stop, rerun=Rerun(owner, title))
             except ReplacementFailed as e:
-                return failure(e.error, e.raw_error, e.stopped)
+                return failure(e.outcome)
             except RefreshInProgress as e:
-                return failure(str(e))
+                return failure(Failed(str(e)))
             except TableExpired:
-                return failure(f"The table {prior.name} expired during the run. Run the cell again.")
+                return failure(Failed(f"The table {prior.name} expired during the run. Run the cell again."))
             t = done.table
-            return _TableMade(t.name, t.columns, done.row_count, t.truncated_to)
+            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to))
         result = self.runner.run(sql, max_rows, title, stop)
-        if not result["success"]:
-            return failure(result["error"], result.get("raw_error"), bool(result.get("stopped")))
-        name = result["result_table"]
+        if not isinstance(result, ResultTableMade):
+            return failure(result)
+        name = result.result_table
         try:
-            self.tables.register_for(owner, name, title, result["columns"], table_names.SQL_CELL_REQUEST,
-                                     result.get("truncated_to"), sql, max_rows, result["sources"])
+            self.tables.register_for(owner, name, title, result.columns, table_names.SQL_CELL_REQUEST,
+                                     result.truncated_to, sql, max_rows, result.sources)
         except BaseException:
             self.runner.drop(name)
             raise
-        return _TableMade(name, result["columns"], result["row_count"], result.get("truncated_to"))
+        return _TableMade(result)

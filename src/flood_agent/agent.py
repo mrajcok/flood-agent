@@ -17,7 +17,7 @@ from typing import Callable, Iterator
 
 from mcp import StdioServerParameters
 
-from flood_agent import downloads, queries
+from flood_agent import downloads
 from flood_agent.ai_cell_run import AiCellRuns, ClientFactory, ConnectionProvider
 from flood_agent.catalog import Catalog, Table
 from flood_agent.mcp_connection import McpConnection, Transport, stdio_transport
@@ -31,6 +31,7 @@ from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.semantic_layer_scope import SemanticLayerScope
 from flood_agent.sql_cell_run import SqlCellRuns
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, TableReplacement
+from flood_agent.tool_outcome import Counted, Failed, Stopped
 from flood_agent.users import UserDatabases, user_databases
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
@@ -161,7 +162,7 @@ class UserSpace:
         try:
             return self.replacement.replace(table.name, table.sql, table.max_rows).table
         except ReplacementFailed as e:
-            raise RefreshFailed(self._refresh_error(table.name, {"error": e.error, "raw_error": e.raw_error})) from e
+            raise RefreshFailed(self._refresh_error(table.name, e.outcome)) from e
 
     @contextmanager
     def _refresh_guard(self, key: tuple[str, str | int], label: str) -> Iterator[None]:
@@ -177,14 +178,13 @@ class UserSpace:
                 self._refreshing.discard(key)
 
     @staticmethod
-    def _refresh_error(what: str, result: dict) -> str:
+    def _refresh_error(what: str, failure: Failed | Stopped) -> str:
         """Log a failed Refresh query and return the plain message to show: the sanitised error the LLM path
-        uses, with a table that has expired since put in words."""
-        log.warning("refresh of %s failed: %s", what, result.get("raw_error") or result["error"])
-        error = result["error"]
-        if error == queries.ACCESS_DENIED or "no such table" in error:  # a table it read has expired
-            error = "A table this query reads has expired or been deleted. Ask again to regenerate it."
-        return error
+        uses, or, for a table that has expired or been deleted since, that in words."""
+        log.warning("refresh of %s failed: %s", what, failure.full_error)
+        if isinstance(failure, Failed) and failure.kind == "table_gone":
+            return "A table this query reads has expired or been deleted. Ask again to regenerate it."
+        return failure.error
 
     def refresh_count(self, display_id: int) -> dict:
         """Refresh a Count Display: run its stored count query again, without the LLM, under the same checks
@@ -198,11 +198,11 @@ class UserSpace:
         label = f'Count Display "{definition["title"]}"'
         with self._refresh_guard(("count", display_id), label):
             result = self.queries.count(definition["sql"])
-            if not result["success"]:
+            if not isinstance(result, Counted):
                 raise RefreshFailed(self._refresh_error(label, result))
             computed_at_ms = self.config.clock()
-            self.notebooks.update_count(display_id, result["count"], computed_at_ms)
-            return {"value": result["count"], "computed_at_ms": computed_at_ms}
+            self.notebooks.update_count(display_id, result.count, computed_at_ms)
+            return {"value": result.count, "computed_at_ms": computed_at_ms}
 
     def download(self, result_table: str, mode: downloads.Mode) -> downloads.Download:
         """Internal data path for downloading a whole Result or Saved Table as PSV. Not an LLM tool.

@@ -39,7 +39,6 @@ from flood_agent.tool_outcome import (
     ScopeRequested,
     TableDescribed,
     encode,
-    from_query_result,
 )
 from flood_agent.users import user_databases
 
@@ -274,8 +273,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         a new Result Table (named by the tool). Returns only Query Metadata, never rows."""
         # The raw error and the executed CTAS travel in the outcome's internal part, for the Trace only.
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.run(
-            sql, _max_result_rows(ctx), title, scope=_scope(ctx), adding=_adding(ctx))))
+        return encode(runner.run(sql, _max_result_rows(ctx), title, scope=_scope(ctx), adding=_adding(ctx)))
 
     @mcp.tool()
     @_in_worker_thread
@@ -284,7 +282,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         No Result Table is created; the count itself is returned to you and you may state it. The user
         is shown it as a one-line Count Display labelled with `title` (a short name for what is counted)."""
         _, runner = for_caller(ctx)
-        return encode(from_query_result(runner.count(sql, scope=_scope(ctx), adding=_adding(ctx))))
+        return encode(runner.count(sql, scope=_scope(ctx), adding=_adding(ctx)))
 
     @mcp.tool()
     @_in_worker_thread

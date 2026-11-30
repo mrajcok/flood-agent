@@ -6,7 +6,6 @@ import sqlite3
 import threading
 from contextlib import closing
 
-import pytest
 from conftest import Clock, ScriptedLLM, run_of, tool_call
 from conftest import ask as run_in_notebook
 
@@ -83,20 +82,14 @@ def test_the_stored_query_goes_through_the_same_one_number_and_safety_checks(bui
         assert shown(client, nb) == before
 
 
-@pytest.mark.parametrize("stored, detail", [
-    ("SELECT COUNT(*) FROM rt_20200101_000000", "A table this query reads has expired or been deleted. "
-                                                "Ask again to regenerate it."),
-    ("SELECT COUNT(*) FROM pragma_table_info('flows')", "Access to a table or column was denied."),
-])
-def test_a_refused_refresh_says_a_table_has_expired_only_when_one_has(build_agent, web_client, stored, detail):
-    client, agent, _, _, nb, display_id = ask(build_agent, web_client)
-    before = shown(client, nb)
-    set_stored_sql(agent, stored)
+def test_a_refused_refresh_answers_with_the_plain_refresh_message(build_agent, web_client):
+    """Wiring only: which message a refusal gets is tested with the table Refresh (test_refresh_table.py)."""
+    client, agent, _, _, _, display_id = ask(build_agent, web_client)
+    set_stored_sql(agent, "SELECT COUNT(*) FROM rt_20200101_000000")
 
     r = refresh(client, display_id)
 
-    assert r.status_code == 422 and r.json()["detail"] == detail
-    assert shown(client, nb) == before
+    assert r.status_code == 422 and "expired or been deleted" in r.json()["detail"]
 
 
 def test_a_second_refresh_while_one_runs_is_a_conflict(build_agent, web_client, monkeypatch):

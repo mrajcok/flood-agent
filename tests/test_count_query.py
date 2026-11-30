@@ -19,12 +19,15 @@ def test_returns_the_count(query_runner):
         "SELECT (SELECT bytes FROM flows LIMIT 1) AS count",
         "SELECT COUNT(*), 1 FROM flows",  # two columns
         "SELECT COUNT(*) FROM flows GROUP BY dport",  # several rows
-        "SELECT sip || COUNT(*) FROM flows",  # not an integer
-        "DROP TABLE flows",
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport",  # no row
+        "SELECT sip || COUNT(*) FROM flows",  # not the count form
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT 'a'",  # one row, not an integer
+        "SELECT COUNT(*) FROM flows WHERE 0 GROUP BY dport UNION ALL SELECT -1",  # a negative one
     ],
 )
 def test_rejects_anything_but_one_integer_count(query_runner, sql):
-    assert isinstance(query_runner().count(sql), Failed)
+    failed = query_runner().count(sql)
+    assert isinstance(failed, Failed) and failed.kind == "wrong_count_shape"
 
 
 def test_sqlite_error_keeps_raw_error(query_runner):

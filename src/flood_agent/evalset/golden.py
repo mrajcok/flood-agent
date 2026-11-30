@@ -35,7 +35,7 @@ def run_reference(telemetry_db: Path, scratch_results_db: Path, sql: str) -> tup
     runner = QueryRunner(telemetry_db, scratch_results_db, math.inf, set, lambda name: None, lambda name: False)
     made = runner.run(sql, sys.maxsize)
     if not isinstance(made, ResultTableMade):
-        raise RuntimeError(f"Reference SQL failed: {made.raw_error or made.error}")
+        raise RuntimeError(f"Reference SQL failed: {made.full_error}")
     try:
         columns, rows = runner.all_rows(made.result_table)
         return columns, list(rows)

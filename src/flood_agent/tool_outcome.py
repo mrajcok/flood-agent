@@ -14,7 +14,9 @@ from typing import Any, Literal
 from flood_agent.table_sources import Sources, from_names
 
 UNREADABLE = "The tool returned an unreadable result."
-_IN_PROCESS = {"in_process": True}  # field metadata: the value never crosses the wire
+# Field metadata for the fields that are not public on the wire.
+_INTERNAL = {"wire": "internal"}  # crosses in the `internal` part
+_IN_PROCESS = {"wire": "never"}  # never crosses the wire
 
 
 @dataclass(frozen=True)
@@ -26,8 +28,8 @@ class ResultTableMade:
     row_count: int
     truncated_to: int | None = None
     note: str | None = None
-    executed_sql: str | None = None  # internal: the CTAS that ran
-    sources: Sources = None  # internal, for the Table Catalog
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)  # the CTAS that ran
+    sources: Sources = field(default=None, metadata=_INTERNAL)  # for the Table Catalog
 
 
 @dataclass(frozen=True)
@@ -74,23 +76,34 @@ FailureKind = Literal["wrong_count_shape", "table_gone", "other"]
 """What a caller decides on: a count that is not one number, or a query reading a table that is not there to read."""
 
 
+class _Unsuccessful:
+    """What the outcomes of a call that gave no result share."""
+    error: str
+    raw_error: str | None
+
+    @property
+    def full_error(self) -> str:
+        """The raw error if there is one, else the value-free one. For the user and the logs, never the LLM."""
+        return self.raw_error or self.error
+
+
 @dataclass(frozen=True)
-class Failed:
+class Failed(_Unsuccessful):
     """`error` is value-free and safe for the LLM. `kind` stays in this process: it is never encoded or projected.
     The rest is internal (Trace only)."""
     error: str
-    raw_error: str | None = None
-    executed_sql: str | None = None
-    raw_content: str | None = None  # the undecodable text, when that is why this failed
+    raw_error: str | None = field(default=None, metadata=_INTERNAL)
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)
+    raw_content: str | None = field(default=None, metadata=_INTERNAL)  # the undecodable text, when that is why
     kind: FailureKind = field(default="other", metadata=_IN_PROCESS)
 
 
 @dataclass(frozen=True)
-class Stopped:
+class Stopped(_Unsuccessful):
     """The user's Stop ended the call."""
     error: str = "Stopped by the user."
-    raw_error: str | None = None
-    executed_sql: str | None = None
+    raw_error: str | None = field(default=None, metadata=_INTERNAL)
+    executed_sql: str | None = field(default=None, metadata=_INTERNAL)
 
 
 ScopeAnswer = TableAdded | AlreadyInScope
@@ -98,7 +111,6 @@ ScopeAnswer = TableAdded | AlreadyInScope
 
 Outcome = ResultTableMade | Counted | TableDescribed | DisplayMade | ScopeRequested | ScopeAnswer | Failed | Stopped
 
-_INTERNAL = {"raw_error", "executed_sql", "raw_content", "sources"}
 _KINDS: dict[str, type] = {
     "result_table_made": ResultTableMade, "counted": Counted, "table_described": TableDescribed,
     "display_made": DisplayMade, "scope_requested": ScopeRequested, "failed": Failed, "stopped": Stopped,
@@ -115,7 +127,7 @@ def encode(outcome: Outcome) -> str:
             continue
         if isinstance(value, frozenset):
             value = sorted(value)
-        (internal if f.name in _INTERNAL else public)[f.name] = value
+        (internal if f.metadata == _INTERNAL else public)[f.name] = value
     return json.dumps({"outcome": _KIND_OF[type(outcome)], **public, "internal": internal})
 
 
@@ -146,7 +158,7 @@ def _decode(text: str) -> Outcome:
         raise TypeError("internal")
     values = {}
     for f in _wire_fields(cls):
-        source = internal if f.name in _INTERNAL else wire
+        source = internal if f.metadata == _INTERNAL else wire
         if f.name in source:
             value = source[f.name]
             expected = _TYPES[f.name]

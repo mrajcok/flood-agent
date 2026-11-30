@@ -1,8 +1,5 @@
-"""Restricted Tables and their downloads (HTTP seam, ADR 0008): which tables are restricted, what the options and PSV
-endpoints answer for them, and what an encrypted file holds.
-
-The Telemetry Database here has the generated one's tables and indexes and no rows, so no query, however it joins them,
-builds anything. Where a test needs rows it chooses them itself (`CHOSEN`)."""
+"""The Telemetry Database here has the generated one's tables and indexes and no rows, so no query, however it joins
+them, builds anything. Where a test needs rows it chooses them itself (`CHOSEN`)."""
 
 import json
 import sqlite3
@@ -250,7 +247,7 @@ def test_renaming_and_saving_leave_restriction_unchanged(client, agent):
 def test_a_table_with_no_record_is_restricted_and_so_is_one_made_from_it(client, agent):
     old = run_cell(client, agent, UNRESTRICTED)
     with_no_record = agent.tables[old]
-    agent.tables.record_sources(old, None)  # as a table made before sources were recorded
+    agent.tables.record_sources(old, None)  # as when its sources could not be established
     assert with_no_record.sql == UNRESTRICTED  # its query is there, and is not read again
     assert origin(client, old) == NOT_KNOWN
     assert origin(client, run_cell(client, agent, f"SELECT dport FROM {old}")) == NOT_KNOWN
@@ -528,7 +525,7 @@ def test_each_encrypted_download_of_a_restricted_table_is_logged_and_nothing_els
 def test_a_large_encrypted_file_is_never_held_in_memory(tmp_path):
     identity = pyrage.x25519.Identity.generate()
     rows = ((f"{n:08}" + "x" * 1000,) for n in range(20_000))  # 20 MB, a row at a time
-    table = Table("subscribers", "saved", "", [], "", None, 1, 1)
+    table = Table("subscribers", "saved", "", [], "", None, 1, 1, "SELECT 1", 1)
     sent = tmp_path / "subscribers.psv.age"
     tracemalloc.start()
     try:

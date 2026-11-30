@@ -1,5 +1,3 @@
-"""The HSS signaling flood in the `diameter` table, seen through `generate()` and attacks.json."""
-
 from datetime import UTC, datetime
 
 import pytest

@@ -1,6 +1,3 @@
-"""Editing a Lookup Table from the Tables dialog (plain HTTP, never MCP): fetch its rows as text in a
-chosen separator, re-format edited text, and save the edits over the table."""
-
 from conftest import ScriptedLLM
 from test_lookup_tables import add, stored
 

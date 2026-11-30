@@ -21,10 +21,7 @@ from flood_agent import lookup_tables, table_names
 from flood_agent.queries import QueryRunner
 from flood_agent.table_sources import Sources, fold, from_names, sources_json
 
-# The Telemetry Database tables the table's data came from, as a JSON list; NULL: not known (ADR 0008).
-_SOURCES_COLUMN = "sources TEXT"
-
-SCHEMA = f"""
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_tables (
   name TEXT PRIMARY KEY,
   cell_id TEXT NOT NULL,
@@ -36,10 +33,10 @@ CREATE TABLE IF NOT EXISTS result_tables (
   expired INTEGER NOT NULL DEFAULT 0,
   truncated_to INTEGER,
   retention_ms INTEGER NOT NULL,
-  sql TEXT,
-  max_rows INTEGER,
+  sql TEXT NOT NULL,
+  max_rows INTEGER NOT NULL,
   refreshed_at INTEGER,
-  {_SOURCES_COLUMN}
+  sources TEXT  -- the Telemetry Database tables its data came from, as a JSON list; NULL: not known (ADR 0008)
 );
 CREATE TABLE IF NOT EXISTS lookup_tables (
   name TEXT PRIMARY KEY,
@@ -114,9 +111,9 @@ class Table:
     truncated_to: int | None  # the row cap the table was cut to, or None if it is complete
     retention_ms: int
     expires_in_ms: int  # from now
+    sql: str  # the query that made it, for Refresh
+    max_rows: int  # the row cap that query ran under
     as_of_ms: int = 0  # when its rows are from: its creation, or its last Refresh (which restarts Retention too)
-    sql: str | None = None  # the query that made it, for Refresh; None for a table made before that was recorded
-    max_rows: int | None = None  # the row cap that query ran under
     policy: RetentionPolicy = field(default=RetentionPolicy(result_days=1), compare=False)  # the Catalog's rules
     cell_id: str = ""  # the Cell and Run that made it (a SQL Cell's re-run moves it to the new Run)
     run_id: str = ""
@@ -131,16 +128,10 @@ class Table:
     def retention_days(self) -> float:
         return self.retention_ms / DAY_MS
 
-    @property
-    def refreshable(self) -> bool:
-        return self.sql is not None and self.max_rows is not None
-
     def to_json(self) -> dict:
-        """The name, Retention, time left and "as of" time, whether it can be Refreshed, plus the Retention
-        policy the rename form reads its defaults from."""
         return {
             "name": self.name, "retention_days": self.retention_days, "expires_in_ms": self.expires_in_ms,
-            "as_of_ms": self.as_of_ms, "refreshable": self.refreshable, "policy": asdict(self.policy),
+            "as_of_ms": self.as_of_ms, "policy": asdict(self.policy),
         }
 
 
@@ -160,12 +151,6 @@ def _sources(recorded: str | None) -> Sources:
 
 def _now() -> int:
     return int(time.time() * 1000)
-
-
-def _add_sources_column(con: sqlite3.Connection) -> None:
-    """Add the `sources` column to a registry made before it was recorded. Its tables' sources are not known."""
-    if "sources" not in {r["name"] for r in con.execute("PRAGMA table_info(result_tables)")}:
-        con.execute(f"ALTER TABLE result_tables ADD COLUMN {_SOURCES_COLUMN}")
 
 
 class CatalogView:
@@ -361,8 +346,6 @@ class CatalogView:
         with closing(self._connect()) as con:
             return [r["name"] for r in con.execute("SELECT * FROM result_tables ORDER BY name") if self._is_live(r, now)]
 
-    # --- Lookup Tables: the registry, not the `lookup_` prefix, makes a table one (ADR 0003) ----------
-
     def _lookup_name(self, name: str) -> str:
         """The canonical name of Lookup Table `name`; KeyError if it is not one."""
         if not self.is_lookup(name):
@@ -403,7 +386,6 @@ class Catalog(CatalogView):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
             con.executescript(SCHEMA)
-            _add_sources_column(con)
 
     @contextmanager
     def settled(self) -> Iterator[None]:
@@ -415,8 +397,7 @@ class Catalog(CatalogView):
 
     def register_for(
         self, owner: Owner, name: str, title: str = "", columns: list[dict] | None = None,
-        request: str = "", truncated_to: int | None = None, sql: str | None = None, max_rows: int | None = None,
-        sources: Sources = None,
+        request: str = "", truncated_to: int | None = None, *, sql: str, max_rows: int, sources: Sources = None,
     ) -> None:
         """Record a new Result Table made by `owner`, with the current default Retention. `sql` and
         `max_rows` (the query and the row cap it ran under) are what Refresh runs again. `sources` is the record of
@@ -439,10 +420,9 @@ class Catalog(CatalogView):
             raise NameHeld(f"A table named {canonical(name)} is already registered.")
 
     def record_replacement(self, after: Table) -> Table:
-        """Record, in one write, that live table `after.name` is about to hold fresh rows described by `after`:
-        its columns, truncation, owner, title, SQL, row cap and sources. Its "as of" time is now, and Retention restarts
-        (its length is kept). Returns the table as it was, for `restore_replacement`. `TableExpired` if it is
-        not live."""
+        """Record, in one write, that live table `after.name` is about to hold fresh rows described by `after`. Its
+        "as of" time is now, and Retention restarts (its length is kept). Returns the table as it was, for
+        `restore_replacement`. `TableExpired` if it is not live."""
         before = self[after.name]
         self._describe(after, self._now())
         return before
@@ -460,7 +440,6 @@ class Catalog(CatalogView):
                          table.title, table.sql, table.max_rows, sources_json(table.sources), table.name))
 
     def record_sources(self, name: str, sources: Sources) -> None:
-        """Record where the data of registered table `name` came from."""
         with closing(self._connect()) as con, con:
             con.execute("UPDATE result_tables SET sources=? WHERE name=?", (sources_json(sources), canonical(name)))
 
@@ -572,9 +551,7 @@ class Catalog(CatalogView):
             raise
 
     def _register_lookup(self, name: str, parsed: lookup_tables.ParsedRows) -> dict:
-        # The registry is in the app database, a separate file, so it cannot join the results-database
-        # transaction. A crash between the two leaves a table the registry does not describe (its row
-        # count or columns stale, or a new table unregistered and so unreadable) until it is added again.
+        # Not in the results-database transaction: ADR 0003 says what a crash between the two leaves.
         with closing(self._connect()) as con, con:
             con.execute(
                 "INSERT INTO lookup_tables(name, created_at, columns, row_count) VALUES (?,?,?,?) "
@@ -606,9 +583,9 @@ class Catalog(CatalogView):
         return self._register_lookup(name, parsed)
 
     def sweep(self) -> None:
-        """Drop the physical tables of expired tables (they stay registered, as dropped), and any `rt_*`
-        table in the results database that has no registry row and whose generated name is over an hour
-        old (left by a turn cancelled while its tool call was waiting). Nothing correct depends on this."""
+        """Drop the physical tables of expired tables (they stay registered, as dropped), and unregistered `rt_*`
+        tables whose generated name is over an hour old, left by a Run cancelled while its tool call was waiting.
+        Nothing correct depends on this."""
         if self.results_db is None or not self.results_db.exists():
             return
         with self.settled():

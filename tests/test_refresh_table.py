@@ -1,6 +1,3 @@
-"""Refresh a Result Table or Saved Table: POST /api/results/{name}/refresh runs its stored query again,
-without the LLM, and replaces the table under the same name (HTTP seam, ADR 0006)."""
-
 import sqlite3
 import threading
 from contextlib import closing
@@ -66,7 +63,7 @@ def test_refresh_replaces_the_rows_under_the_same_name_and_restarts_retention(bu
 def test_as_of_is_the_creation_time_until_the_first_refresh(build_agent, web_client):
     client, _, clock, _, (name,) = ask(build_agent, web_client, RECENT)
     settings = client.get(f"/api/results/{name}/settings").json()
-    assert settings["refreshable"] is True and settings["as_of_ms"] == clock.ms
+    assert settings["as_of_ms"] == clock.ms
     clock.ms += HOUR
     assert refresh(client, name).json()["as_of_ms"] == clock.ms
     assert client.get(f"/api/results/{name}/settings").json()["as_of_ms"] == clock.ms
@@ -169,15 +166,9 @@ def test_a_second_refresh_while_one_runs_is_a_conflict(build_agent, web_client, 
     assert refresh(client, name).status_code == 200  # the lock is released
 
 
-def test_tables_with_no_stored_query_and_expired_tables_are_not_refreshable(build_agent, web_client, monkeypatch):
+def test_expired_tables_are_not_refreshable(build_agent, web_client, monkeypatch):
     monkeypatch.setenv("FIXED_NOW_MS", "1700000003000")
     client, agent, clock, _, (name,) = ask(build_agent, web_client, RECENT)
-    with closing(sqlite3.connect(agent.tables.path)) as con, con:  # as a table made before this feature
-        con.execute("UPDATE result_tables SET sql=NULL, max_rows=NULL")
-    assert client.get(f"/api/results/{name}/settings").json()["refreshable"] is False
-    assert refresh(client, name).status_code == 422
-    assert rows(client, name)["total"] == 2
-
     clock.ms += DAY + 1
     assert refresh(client, name).status_code == 410
 

@@ -1,13 +1,5 @@
-"""Semantic Layer scope (ADR 0007): the Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been sent.
-
-`SemanticLayerScope` answers what a Cell inherits from the Cells above it, which of its ticks are its own and what
-auto-tick suggests, adds ticks to stored settings, and starts the `RunScope` of a Run: what is in scope as the Run
-goes, what its current step may query, and what each addition brings (an `Addition`: the new tables' sections and the
-metrics complete only now, under the AI Cell context's label) with its `scope_added` Trace entry. `telemetry_table`
-is the one check of whether a name is a Telemetry table.
-
-Pure over stored cell data (the dicts `NotebookStore.cells` returns): no store, no LLM, no MCP connection. The Table
-Catalog's lookup of a Run's tables is passed in."""
+"""Semantic Layer scope (ADR 0007): the Telemetry tables whose part of the Semantic Layer an AI Cell's Run has been
+sent. Pure over stored cell data: no store, no LLM, no MCP connection."""
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -100,14 +92,12 @@ class RunScope:
         return (*self._inherited, *self._own, *(t for a in added for t in a.tables))
 
     def _addition(self, tables: tuple[str, ...], in_scope: tuple[str, ...]) -> Addition:
-        """The addition of `tables` to a scope that holds the tables `in_scope`."""
         message = ai_cell_context.semantic_layer_note(tables, self._layer.addition(tables, in_scope))
         labels = [self._layer.label(t) for t in tables]
         return Addition(tables, message, {"tables": list(tables), "labels": labels, "message": message})
 
 
 class SemanticLayerScope:
-    """The rules of one User's Semantic Layer scope, over their Semantic Layer."""
 
     def __init__(self, semantic_layer: SemanticLayer):
         self._layer = semantic_layer
@@ -140,5 +130,4 @@ class SemanticLayerScope:
         return {**stored, "scope": list(dict.fromkeys([*(stored.get("scope") or ()), *tables]))}
 
     def start_run(self, above: Sequence[dict], ticked: Sequence[str]) -> RunScope:
-        """The scope of a Run of a Cell with the stored Cells `above` it and the tables `ticked` on it."""
         return RunScope(self._layer, self.at_cell(above, ticked))

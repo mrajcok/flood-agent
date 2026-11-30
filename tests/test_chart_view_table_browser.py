@@ -1,5 +1,3 @@
-"""A chart's table-name line has a View button that shows the table in a dialog, as the Tables dialog does."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 from test_chart_tooltip_browser import chart_script

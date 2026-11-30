@@ -1,12 +1,5 @@
-"""The AI Cell context: what an AI Cell is sent from the Cells above it, and which AI Cells are Stale.
-
-Pure over cell data (the dicts `NotebookStore.cells` returns, in order, each with its Draft and latest Run): no
-store, no LLM. Messages are built from what each Cell ran, never from Drafts (ADR 0007); a SQL Cell's message is
-stored at its Run, so what Cells below are sent stays frozen there. No telemetry rows get in (ADR 0001).
-
-The system prompt is a `SystemPrompt` of three named sections, always rendered in ADR 0007 order: fixed
-instructions, then the Semantic Layer, then the Result Tables last, because they are the only part that changes
-between steps. `parse_system_prompt` is the inverse, for the Trace, which stores the prompt as a plain string."""
+"""What an AI Cell is sent from the Cells above it, and which AI Cells are Stale. Pure over stored cell data: no
+store, no LLM. Built from what each Cell ran, never from Drafts (ADR 0007), and no telemetry rows get in (ADR 0001)."""
 
 import hashlib
 import json
@@ -46,7 +39,6 @@ def cells_above(cells: list[dict], cell_id: str) -> list[dict]:
 
 
 def context_above(cells: list[dict], cell_id: str) -> AICellContext:
-    """What the AI Cell `cell_id` is sent from the Cells above it."""
     messages: list[dict] = []
     above: list[tuple[str, str]] = []
     for other in cells_above(cells, cell_id):
@@ -170,7 +162,6 @@ class SystemPrompt:
 
     @classmethod
     def build(cls, instructions: str, semantic_layer: str, tables: "list[Table]") -> "SystemPrompt":
-        """From the fixed instructions, the rendered Semantic Layer and the live Result Tables listed."""
         return cls(
             f"{instructions}\n\n",
             f"{SEMANTIC_LAYER_HEADING}{semantic_layer}",

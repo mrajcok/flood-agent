@@ -1,9 +1,6 @@
-"""SHOW / DESCRIBE TABLE for a SQL Cell's Command drop-down.
-
-These are not queries: they make no table, have no row cap, and their rows are kept with the Run. On the
-SQLite development database SHOW TABLES, SHOW COLUMNS and DESCRIBE TABLE are emulated from the tables a query
-may read; the other 13 commands are not available there.
-"""
+"""SHOW / DESCRIBE TABLE for a SQL Cell's Command drop-down. These are not queries: they make no table, have no row
+cap, and their rows are kept with the Run. On the SQLite development database only some are emulated, from the tables
+a query may read."""
 
 from flood_agent import queries
 from flood_agent.queries import QueryRunner

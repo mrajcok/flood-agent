@@ -1,5 +1,3 @@
-"""Fake Mode in AI Cells: Canned Prompts run per cell; a follow-up needs its parent in an AI Cell above."""
-
 import json
 import re
 from pathlib import Path

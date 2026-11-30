@@ -1,5 +1,3 @@
-"""Open as SQL Cell: a Trace's Generated SQL becomes a SQL Cell just below its AI Cell, ready to run."""
-
 import re
 
 from conftest import ScriptedLLM, tool_call

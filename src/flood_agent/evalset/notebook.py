@@ -1,6 +1,3 @@
-"""Eval harness helpers: the harness's own User and, over their Notebook module, cells above a question and a question as
-an AI Cell."""
-
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path

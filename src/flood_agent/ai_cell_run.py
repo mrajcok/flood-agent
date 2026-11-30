@@ -1,20 +1,6 @@
-"""AI Cell Runs: everything an AI Cell's Run does, from starting the Run down.
-
-A Run sends the LLM the system prompt, the AI Cell context above the Cell, the Semantic Layer addition for the tables
-ticked on it that it does not inherit, and its prompt, then runs the LLM step loop: each step's text is streamed, its
-tool calls are run on the MCP server, and their outcomes become Result Tables, Displays and Count Displays. Values in a
-reply the LLM was never sent are flagged. The loop ends with an answer, a give-up or step-limit notice, a stop (the
-user's, or the stream dropped), or a failure.
-
-The Run's Semantic Layer scope (a `RunScope` of the Semantic Layer scope module) grows when the LLM calls
-add_to_scope: the call's result is the new table's part of the Semantic Layer, and the table counts as added (recorded
-with the Run, ticked in the Draft, in the Trace and on the page) once the step holding that result is saved. A query may
-read no Telemetry table outside the scope as it was when its LLM step started: the LLM wrote it without having read what
-that step adds, so it may query an added table from its next step on.
-
-It records the Run in the NotebookStore (its messages, Displays and Trace) and its Result Tables in the Table
-Catalog against the Cell and Run.
-"""
+"""AI Cell Runs. A table the LLM adds with add_to_scope counts as added (recorded with the Run, ticked in the Draft)
+once the step holding that result is saved, and a query may read only the scope as it was when its LLM step started
+(ADR 0007)."""
 
 import asyncio
 import json
@@ -109,9 +95,6 @@ class _LiveStep:
 
 @dataclass(frozen=True)
 class _ActiveRun:
-    """The Run being produced, and what it runs with: its Cell and Run ids, its prompt, the Result Tables its
-    system prompt lists (asked before every step), the session that routes its LLM calls to one cache, the
-    queue its events stream through, and the settings it was started with."""
 
     cell_run: CellRun
     prompt: str
@@ -140,7 +123,7 @@ def _unwrap(e: BaseException) -> BaseException:
 
 def resolve_chart_data(source: dict, table: str) -> dict:
     resolved = _resolve_data(source, table, {"url": f"/api/results/{table}/chart-rows"})
-    assert isinstance(resolved, dict)  # a dict in gives a dict out
+    assert isinstance(resolved, dict)
     return resolved
 
 
@@ -177,13 +160,9 @@ class AiCellRuns:
         self._closed = False
 
     async def run(self, cell: AiCell) -> AsyncIterator[Event]:
-        """Run an AI Cell with what its Draft holds and stream its events.
-
-        It is sent the system prompt, then the AI Cells above it in order (each as its latest Run stored it:
-        prompt, answer, tool calls and results), then the Semantic Layer addition for the tables it adds to the scope,
-        if any, then its own prompt; cells below are never sent. Its Run replaces the cell's earlier one. If the
-        stream is abandoned (the client left), the Run is stopped as the user's stop does (what it had streamed is
-        kept) and waited for. RuntimeError after `aclose`."""
+        """Run an AI Cell with what its Draft holds and stream its events; the Run replaces the Cell's earlier one.
+        If the stream is abandoned (the client left), the Run is stopped as the user's stop does, keeping what it had
+        streamed, and waited for. RuntimeError after `aclose`."""
         if self._closed:
             raise RuntimeError("AI Cell Runs are closed")
         if not self._started():  # before the Run is recorded
@@ -296,13 +275,9 @@ class AiCellRuns:
         return addition.trace_entry
 
     async def _run_llm_steps(self, history: list[dict], active: _ActiveRun, addition: dict | None):
-        """The one path a Run's LLM steps run through: `history` (already ending in the user's message, extended
-        in place), `active`, the Run being produced, and its Semantic Layer addition's Trace entry, if it made one.
-        Its messages, Displays and Trace are stored with its CellRun, and its Result Tables recorded against it.
-
-        It closes the Run with how the loop ended, then streams the finished Trace: ok (an answer, including a
-        give-up or step-limit notice), stopped (the user's stop, the client leaving or the app closing), or failed
-        with the value-free message the user was shown."""
+        """The one path a Run's LLM steps run through. `history` already ends in the user's message and is extended
+        in place. The Run is closed as ok (an answer, including a give-up or step-limit notice), stopped (the user's
+        stop, the client leaving or the app closing) or failed (with the value-free message the user was shown)."""
         run, queue = active.cell_run, active.queue
         trace = TraceBuilder(active.model, on_add=lambda entry: queue.put_nowait(TraceLive(entry)))
         live = _LiveStep()
@@ -547,12 +522,11 @@ class AiCellRuns:
         await queue.put(FlagEvent([i["token"] for i in items], items))
 
     def _register_result_table(self, active: _ActiveRun, made: ResultTableMade, args: dict) -> None:
-        """Record the Result Table a successful run_query made, against the Cell and Run that made it."""
         title = args.get("title", "")
         self.tables.register_for(
             active.cell_run, made.result_table, title if isinstance(title, str) else "",
-            made.columns, active.prompt, made.truncated_to, args.get("sql"), active.max_rows,
-            made.sources,
+            made.columns, active.prompt, made.truncated_to, sql=args["sql"], max_rows=active.max_rows,
+            sources=made.sources,
         )
 
     def _prepare_displays(

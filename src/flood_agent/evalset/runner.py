@@ -1,19 +1,8 @@
-"""Eval runner: for each model and question, creates a notebook (with the cells the question has above it,
-and the question as an AI Cell) through the Notebook API, compares the
-Result Tables the AI Cell's current Run produced against reference results, and reports per-model
-correctness, retries, latency and cost. On demand only; never part of CI or default pytest.
+"""Eval runner: asks each golden question of each model in a fresh notebook and scores the answers. On demand
+only, never part of CI or default pytest: it makes real, paid LLM calls.
 
-    export OPENROUTER_API_KEY=...   # or put it in .env (see .env.example)
-    uv run python -m flood_agent.evalset --db data/telemetry.db \\
-        --models anthropic/claude-sonnet-5.5 z-ai/glm-5.3 --out eval-report
-
-The runner is Agent-side harness code: it may read Result Tables (like the UI does). The
-LLM only ever sees what the Agent normally sends (Semantic Layer prompt, the question,
-Query Metadata). A question is correct if ANY successful Result Table the LLM created in
-the turn matches the reference under the rules in `compare.py`, or ANY successful
-`run_count_query` number matches a one-cell reference (a count makes no Result Table). `retries` counts failed
-run_query attempts (the Agent's failed-attempt counter).
-"""
+It is Agent-side harness code, so it may read Result Tables as the UI does; the LLM still sees only what the Agent
+normally sends."""
 
 import argparse
 import asyncio

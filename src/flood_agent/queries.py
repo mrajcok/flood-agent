@@ -110,7 +110,6 @@ class _TimedOut(sqlite3.OperationalError):
 
 @contextmanager
 def _database_errors():
-    """Turn a database error into the runner's own."""
     try:
         yield
     except sqlite3.Error as e:
@@ -162,7 +161,7 @@ class _Scan(NamedTuple):
 
 def _scan(sql: str) -> _Scan:
     """Tokenise just enough to see past comments and quoted text. The time picker finds literals the same way
-    (static/sql_times.js): keep them agreeing."""
+    (static/sql_times.js); tests/test_time_picker.py checks that the two agree."""
     words: list[str] = []
     semis: list[int] = []
     strings: list[_String] = []
@@ -305,8 +304,7 @@ def in_cidr(ip, cidr):
     """SQLite UDF: 1 if `ip` is inside `cidr`, else 0 (NULL/invalid input -> NULL).
 
     Handles IPv4 and IPv6. Mixed families give 0, except an IPv4-mapped IPv6 address
-    (::ffff:a.b.c.d), which matches an IPv4 block. Needs an Ocient mapping when the Telemetry
-    Database moves there."""
+    (::ffff:a.b.c.d), which matches an IPv4 block. No Ocient equivalent yet (#251)."""
     if ip is None or cidr is None:
         return None
     try:

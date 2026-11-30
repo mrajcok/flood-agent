@@ -53,10 +53,9 @@ class UsageChunk:
 
     @classmethod
     def from_dict(cls, d: Mapping) -> "UsageChunk":
-        """Read a stored usage dict; a field missing from an older stored trace counts as 0 (cost: None)."""
-        return cls(prompt_tokens=d.get("prompt_tokens") or 0, completion_tokens=d.get("completion_tokens") or 0,
-                   cost=d.get("cost"), cached_tokens=d.get("cached_tokens") or 0,
-                   cache_write_tokens=d.get("cache_write_tokens") or 0)
+        """Read a stored usage dict (see `to_dict`)."""
+        return cls(prompt_tokens=d["prompt_tokens"], completion_tokens=d["completion_tokens"], cost=d["cost"],
+                   cached_tokens=d["cached_tokens"], cache_write_tokens=d["cache_write_tokens"])
 
     @classmethod
     def total(cls, usages: "Iterable[UsageChunk | Mapping]") -> "UsageChunk":
@@ -85,15 +84,9 @@ SESSION_ID_PREFIXES = ("anthropic/", "openai/", "qwen/", "deepseek/", "z-ai/")
 
 
 def caching_fields(model: str, session_id: str | None = None) -> dict:
-    """Extra request-body fields a model needs for prompt caching, keyed on model-ID prefix.
-    Claude only caches when the request carries cache_control. Claude, GPT-5.6, Qwen and GLM hit
-    more often when OpenRouter can route an exchange to one endpoint by `session_id`;
-    DeepSeek caches on every endpoint, so it is harmless there.
-
-    Claude also prefers Anthropic's own endpoint. Measured on OpenRouter (#65): Google Vertex cannot
-    read a cache entry written a few seconds earlier, so every step of a tool-call turn re-pays the whole
-    prompt; Anthropic's endpoint reads it at once, about 13 times cheaper. It is a preference, not a pin:
-    fallbacks stay on, so an account that does not allow Anthropic gets an uncached answer, not an error."""
+    """Extra request-body fields a model needs for prompt caching, keyed on model-ID prefix; which models need what
+    is in docs/research/prompt-caching-per-model.md. Claude also prefers, without pinning, Anthropic's own endpoint
+    (ADR 0007)."""
     fields: dict = {}
     if model.startswith("anthropic/"):
         fields["cache_control"] = {"type": "ephemeral"}
@@ -104,7 +97,6 @@ def caching_fields(model: str, session_id: str | None = None) -> dict:
 
 
 class OpenRouterClient:
-    """OpenAI-compatible streaming chat completions with tool calling."""
 
     def __init__(self, api_key: str, model: str, url: str = OPENROUTER_URL,
                  transport: httpx.AsyncBaseTransport | None = None):

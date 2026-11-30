@@ -1,5 +1,3 @@
-"""Result Table names: rt_<YYYYMMDD>_<HHMMSS>[_<n>], valid unquoted in SQLite and Ocient."""
-
 import re
 import sqlite3
 

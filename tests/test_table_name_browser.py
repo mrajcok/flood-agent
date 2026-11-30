@@ -1,5 +1,3 @@
-"""The table name header (name + pencil, copy, time left) over a Display, for tables and charts alike."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 from test_chart_tooltip_browser import chart_script

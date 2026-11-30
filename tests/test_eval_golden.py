@@ -1,6 +1,3 @@
-"""The golden set: every reference query runs, is non-empty, and attack answers agree
-with the generator's attacks.json."""
-
 import hashlib
 import json
 import os

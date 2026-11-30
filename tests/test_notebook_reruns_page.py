@@ -1,5 +1,3 @@
-"""The Notebook page for drafts and re-runs: the "edited, not run" badge and tables from earlier runs."""
-
 import re
 
 from conftest import ScriptedLLM, latest_run, tool_call

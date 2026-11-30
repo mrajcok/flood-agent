@@ -5,7 +5,7 @@
     <button type="button" class="copy" @click="insertIntoPrompt(name)" :aria-label="'Copy ' + name" :title="'Copy ' + name + ' into a prompt'">&#x29C9;</button>
     {% if in_chart %}<button type="button" class="view" @click="$dispatch('view-table', name)" :aria-label="'View ' + name" :title="'Show ' + name + ' in a dialog'">&#x25A6;&#xFE0E;</button>{% endif %}
     <button type="button" class="delete" @click="confirming = true" :aria-label="'Delete ' + name" :title="'Delete ' + name">&#x1F5D1;&#xFE0E;</button>
-    <button type="button" class="refresh" x-show="refreshable" @click="refresh()" :disabled="refreshing" :aria-busy="refreshing" aria-label="Refresh" :title="refreshing ? 'Refreshing...' : 'Run this table\'s query again and replace its rows'" :class="{ busy: refreshing }">&#x21BB;&#xFE0E;</button>
+    <button type="button" class="refresh" @click="refresh()" :disabled="refreshing" :aria-busy="refreshing" aria-label="Refresh" :title="refreshing ? 'Refreshing...' : 'Run this table\'s query again and replace its rows'" :class="{ busy: refreshing }">&#x21BB;&#xFE0E;</button>
   </span>
   <span class="confirm" x-show="confirming && !editing" x-cloak>Delete <code x-text="name"></code>?
     <button type="button" class="danger" @click="remove()">Delete</button>

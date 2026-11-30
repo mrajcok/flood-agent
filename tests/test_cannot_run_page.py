@@ -1,5 +1,3 @@
-"""The Run route saves the Draft, then refuses a Cell that cannot be Run with the Cell module's reason."""
-
 import re
 
 from conftest import ScriptedLLM, latest_run

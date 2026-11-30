@@ -1,5 +1,3 @@
-"""The AI Cell's row cap travels in MCP request _meta, beside the User: never as an argument of a tool."""
-
 import json
 
 import pytest

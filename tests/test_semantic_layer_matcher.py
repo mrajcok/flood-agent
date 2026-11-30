@@ -1,5 +1,3 @@
-"""The Semantic Layer's matcher: which Telemetry tables a prompt's words call for."""
-
 import pytest
 
 from flood_agent.semantic_layer import SemanticLayer

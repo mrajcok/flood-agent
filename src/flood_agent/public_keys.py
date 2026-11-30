@@ -46,7 +46,6 @@ class PublicKey:
     comment: str  # "" when the key has none
 
     def recipient(self):
-        """The age recipient that encrypts for this key."""
         kind = x25519 if self.type == "age" else ssh
         return kind.Recipient.from_str(self.key_line)
 

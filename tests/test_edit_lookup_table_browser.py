@@ -1,5 +1,3 @@
-"""Editing a Lookup Table from the Tables dialog, driven in headless system Chrome."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 from test_lookup_tables import add, stored

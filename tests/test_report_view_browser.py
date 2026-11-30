@@ -1,5 +1,3 @@
-"""Report View in a real browser: the Cells show only what they produced, and nothing can be changed."""
-
 import re
 
 from conftest import ScriptedLLM, add_below

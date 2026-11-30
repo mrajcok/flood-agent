@@ -1,6 +1,3 @@
-"""Hallucinated-value flagging: unseen IP-like / large-number tokens in the reply are flagged
-for the analyst (reply note + Trace `flag` entries), and never sent to the LLM."""
-
 import json
 
 import pytest

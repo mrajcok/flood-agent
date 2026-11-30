@@ -1,5 +1,3 @@
-"""The dev time shift moves every Telemetry table by one delta."""
-
 import shutil
 import sqlite3
 from pathlib import Path

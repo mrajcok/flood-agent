@@ -1,5 +1,3 @@
-"""The Canned Prompt picker in an AI Cell: shown in place of the prompt box under "No model"."""
-
 import re
 from pathlib import Path
 

@@ -1,5 +1,3 @@
-"""Query safety and limits (ticket #5), tested through the Agent turn seam."""
-
 import json
 import sqlite3
 from contextlib import closing

@@ -1,5 +1,3 @@
-"""What the LLM is sent for each run_query / run_count_query outcome, as exact strings (byte-identical to
-before the tool outcome codec), and where the internal parts (raw error, executed CTAS) go instead."""
 import json
 from types import SimpleNamespace
 

@@ -1,15 +1,6 @@
-"""The Agent's connection to its one long-lived MCP server.
-
-Interface: `start()`, `tools`, `alive`, `call_tool(name, arguments, user, max_result_rows, scope, adding)`,
-`aclose()`.
-A connection starts once and cannot be restarted after `aclose()`; make a new one. The MCP client's stdio and session contexts must be entered and
-exited in the same task, so a dedicated owner task does both; `start()` and `aclose()` only
-signal it and wait, so they may be called from any task. Tool calls from any task share the one
-session (the MCP client multiplexes concurrent requests by id).
-
-The User, the row cap and the Semantic Layer scope travel in each call's request `_meta`, never in
-the launch environment or in tool arguments (ADR 0002).
-"""
+"""The Agent's connection to its one long-lived MCP server. A connection starts once and cannot be restarted after
+`aclose()`; make a new one. Its owner task and the request `_meta` it sends are ADR 0002. Tool calls from any task
+share the one session (the MCP client multiplexes concurrent requests by id)."""
 
 import asyncio
 from collections.abc import Callable, Collection
@@ -67,7 +58,6 @@ class McpConnection:
         return self._read.statistics().open_send_streams > 0
 
     async def start(self) -> None:
-        """Start the server, initialise the session, cache the tool list."""
         if self._owner is not None or self._closed:
             raise RuntimeError("MCP connection already started or closed")
         self._owner = asyncio.create_task(self._own())
@@ -107,8 +97,7 @@ class McpConnection:
         self, name: str, arguments: dict, user: str, max_result_rows: int, scope: Collection[str],
         adding: Collection[str] = (),
     ) -> CallToolResult:
-        """Call a tool for `user`, sending the User, the AI Cell's row cap, the Telemetry tables a query may read
-        (`scope`) and those on their way into the Run's scope (`adding`) in request `_meta`."""
+        """Call a tool for `user`; the per-call context travels in the request `_meta` (ADR 0002)."""
         if self._session is None:
             raise RuntimeError("MCP connection is not running")
         meta: dict = {META_USER: user, META_MAX_RESULT_ROWS: max_result_rows, META_SCOPE: list(scope),

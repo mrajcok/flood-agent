@@ -1,6 +1,3 @@
-"""The Semantic Layer scope checkboxes on the Notebook page (HTTP): what they show, what is saved in the Draft, and
-what a Cell inherits from the Cells above."""
-
 import re
 import threading
 import time
@@ -18,7 +15,6 @@ REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
 
 @pytest.fixture
 def semantic_layer_path() -> Path:
-    """The shipped Semantic Layer: three tables."""
     return REAL
 
 

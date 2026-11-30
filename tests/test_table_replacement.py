@@ -1,5 +1,4 @@
-"""Table replacement: `replace` puts a query's rows under a live table's name, all or nothing. Tested at its
-interface against a real results database and Table Catalog (no Agent turn, no web)."""
+"""Tested at its interface against a real results database and Table Catalog (no Agent turn, no web)."""
 
 import sqlite3
 import threading
@@ -32,7 +31,7 @@ def setup(build_agent, query_runner):
 def make_table(agent, sql, max_rows):
     result = table_made(agent.replacement.runner.run(sql, max_rows, "First"))
     agent.tables.register_for(OWNER, result.result_table, "First", result.columns, "", result.truncated_to,
-                              sql, max_rows)
+                              sql=sql, max_rows=max_rows)
     return result.result_table
 
 

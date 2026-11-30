@@ -1,5 +1,3 @@
-"""Tool calls from different notebooks run concurrently on the shared MCP server."""
-
 import asyncio
 import time
 

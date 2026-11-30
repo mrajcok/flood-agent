@@ -1,7 +1,3 @@
-"""GET and DELETE /api/tables: the tables the user can query, for the Tables dialog (HTTP seam).
-
-Plain HTTP for the web page, never an MCP tool, and names only (ADR 0001)."""
-
 import re
 import sqlite3
 

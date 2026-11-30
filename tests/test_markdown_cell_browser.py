@@ -1,5 +1,3 @@
-"""Markdown Cells in a real browser: edit/preview, Send to AI, and the note reaching an AI Cell."""
-
 import re
 
 from conftest import ScriptedLLM, add_below

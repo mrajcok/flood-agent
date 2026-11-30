@@ -1,5 +1,3 @@
-"""The configured Users: the USERS setting, its password hashes, and the command that makes one."""
-
 import pytest
 from conftest import TEST_PASSWORD_HASH as HASH
 from pydantic import ValidationError

@@ -1,5 +1,3 @@
-"""The Table Catalog's rename and Retention rules: lower-case names, both files, the store's hook."""
-
 import sqlite3
 from contextlib import closing
 

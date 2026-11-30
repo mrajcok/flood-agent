@@ -1,6 +1,3 @@
-"""Embedded Displays in Markdown Cells and Copy to Markdown Cell (#121): the copy survives a re-run, offers to save
-`rt_` tables, follows renames, expires with its table, and sends the LLM nothing but the text and table names."""
-
 import json
 import re
 from dataclasses import replace

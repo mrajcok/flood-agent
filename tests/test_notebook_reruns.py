@@ -1,6 +1,3 @@
-"""Drafts, AI Cell re-runs, Runs that did not finish as cells below see them, and tables from earlier Runs."""
-
-
 from dataclasses import replace
 
 from conftest import ScriptedLLM, add_ai_cell, latest_run, tool_call

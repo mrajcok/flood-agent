@@ -1,6 +1,3 @@
-"""Choosing an Effort level: validated against the model's levels, and sent to the provider as a
-`reasoning` setting only when it is not the model's default (checked at the request the provider receives)."""
-
 import json
 
 import httpx

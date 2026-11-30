@@ -144,9 +144,6 @@ class SemanticLayer:
         return own or self.data.get("time_key") or ""
 
     def _validate(self) -> None:
-        """Refuse to start on a table without its Time Key column, on one column name with two formats, on a
-        `restricted` that is not a boolean, on malformed keywords, or on a metric that does not name the tables it
-        reads."""
         tables = self.data.get("tables") or {}
         seen: dict[str, tuple[str, tuple]] = {}
         for table, spec in tables.items():
@@ -172,7 +169,6 @@ class SemanticLayer:
                 raise ValueError(f"Semantic Layer: metric {name!r} must list the described tables it reads in `tables:`")
 
     def table_names(self) -> list[str]:
-        """Names of the Telemetry Database tables described in the Semantic Layer's `tables:` map."""
         return list(self.data.get("tables") or {})
 
     def label(self, table: str) -> str:
@@ -221,7 +217,7 @@ class SemanticLayer:
         return out
 
     def shared_part(self) -> str:
-        """What every table shares: dialect and Time Key rules, then functions, then one line per Telemetry table."""
+        """What every table shares, for the system prompt (ADR 0007)."""
         tables = self.data.get("tables") or {}
         shared = {k: v for k, v in self.data.items() if k not in ("tables", "metrics", "functions")}
         if "functions" in self.data:
@@ -231,7 +227,6 @@ class SemanticLayer:
         return _yaml(shared) + (_yaml({"telemetry_tables": summaries}, width=sys.maxsize) if summaries else "")
 
     def _table_section(self, table: str) -> str:
-        """One table's own part: its description, columns, enums and examples."""
         spec = self.data["tables"][table] or {}
         return _yaml({table: {k: v for k, v in spec.items() if k not in _NOT_IN_SECTION}})
 

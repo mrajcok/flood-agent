@@ -1,5 +1,3 @@
-"""The notebook list in the sidebar."""
-
 from conftest import ScriptedLLM
 from playwright.sync_api import expect
 

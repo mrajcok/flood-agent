@@ -1,6 +1,3 @@
-"""The Semantic Layer scope checkboxes in a real browser: ticking by hand and as the user types, "edited, not run", and
-boxes that lock on an open page when a Cell above adds their table."""
-
 from pathlib import Path
 
 import pytest
@@ -16,7 +13,6 @@ REAL = Path(__file__).parent.parent / "semantic_layer.yaml"
 
 @pytest.fixture
 def semantic_layer_path() -> Path:
-    """The shipped Semantic Layer: three tables."""
     return REAL
 
 

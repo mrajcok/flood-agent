@@ -1,6 +1,3 @@
-"""A Count Display renders as a one-line item (title, number, "as of") where the call happened, and is
-still there after a reload (ADR 0006). The saving itself is tested in test_count_display.py."""
-
 import re
 import sqlite3
 import threading

@@ -1,5 +1,3 @@
-"""The caching smoke check's verdict logic (the script itself calls the real API and is run by hand)."""
-
 import json
 from pathlib import Path
 

@@ -1,6 +1,3 @@
-"""Semantic Layer scope (ADR 0007): the scope module's rules, then, at the Notebook Run seam, what an AI Cell's Run
-sends the LLM for the tables ticked on it and those the Cells above added."""
-
 import json
 import shutil
 from dataclasses import replace

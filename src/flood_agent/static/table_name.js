@@ -9,7 +9,7 @@ document.addEventListener("alpine:init", () => {
     settingsUrl: "", name: "", retentionDays: 0, expiresInMs: null, gone: false,
     editing: false, confirming: false, draft: "", choice: "", custom: 0, saveError: "",
     originalChoice: "", retentionTouched: false,
-    refreshable: false, asOfMs: null, refreshing: false, refreshError: "",
+    asOfMs: null, refreshing: false, refreshError: "",
     policy: { result_days: 0, saved_days: 0, max_days: 0 },  // the server's Retention policy, set by apply()
 
     async init() {
@@ -22,9 +22,9 @@ document.addEventListener("alpine:init", () => {
     },
     apply(settings) {
       this.name = settings.name; this.retentionDays = settings.retention_days; this.expiresInMs = settings.expires_in_ms;
-      this.policy = settings.policy; this.refreshable = !!settings.refreshable; this.asOfMs = settings.as_of_ms;
+      this.policy = settings.policy; this.asOfMs = settings.as_of_ms;
     },
-    get asOf() { return this.refreshable && this.asOfMs !== null ? FloodFormat.formatAsOf(this.asOfMs) : ""; },
+    get asOf() { return this.asOfMs !== null ? FloodFormat.formatAsOf(this.asOfMs) : ""; },
     // Refresh: run the table's stored query again (no LLM) and tell the Display around it to reload its rows.
     async refresh() {
       const r = await FloodRefresh.run(this, this.settingsUrl.replace(/\/settings$/, "/refresh"));
@@ -84,7 +84,6 @@ document.addEventListener("alpine:init", () => {
         this.apply(await r.json());
         this.editing = false;
         if (this.name !== old) {
-          // A rename changes the table's name in every URL.
           this.settingsUrl = this.settingsUrl.replace("/api/results/" + encodeURIComponent(old) + "/",
                                                       "/api/results/" + encodeURIComponent(this.name) + "/");
           this.$dispatch("table-renamed", { old, name: this.name });

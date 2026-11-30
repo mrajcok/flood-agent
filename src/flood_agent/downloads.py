@@ -63,7 +63,6 @@ def check(table: Table, restriction: Restriction, mode: Mode, key: PublicKey | N
 
 
 def _why(name: str, restriction: Restriction) -> str:
-    """Why the Restricted Table `name` cannot be had plain."""
     reasons = [f"it has data from {table}, which holds Restricted Columns ({', '.join(columns)})"
                for table, columns in restriction.restricting_sources]
     if restriction.unknown_origin:
@@ -82,7 +81,6 @@ def psv_file(allowed: Allowed, columns: Sequence[str], rows: Iterable[tuple]) ->
 
 
 def _psv(columns: Sequence[str], rows: Iterable[tuple]) -> Iterator[str]:
-    """The header line and `rows` as pipe-separated values."""
     buf = io.StringIO()
     w = csv.writer(buf, delimiter="|", lineterminator="\r\n")
     w.writerow([_psv_safe(c) for c in columns])

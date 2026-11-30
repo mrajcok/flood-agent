@@ -7,8 +7,6 @@
 default_model = "z-ai/glm-5.3"  # an id from the [[models]] list at the end of this file
 
 telemetry_db = "data/telemetry.db"
-results_db = "data/results.db"
-app_db = "data/app.db"
 semantic_layer = "semantic_layer.yaml"
 
 result_ttl_hours = 24

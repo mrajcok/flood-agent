@@ -1,8 +1,5 @@
-"""Settings, layered from defaults.toml, then a .env file, then the real environment.
-
-The row cap is deliberately not a setting here: the Agent sends the AI Cell's with every MCP tool
-call (in request `_meta`, with the User the call is for).
-"""
+"""The row cap is deliberately not a setting: the Agent sends the AI Cell's with every MCP tool call, in the request
+`_meta` (ADR 0002)."""
 
 import tomllib
 from collections.abc import Mapping
@@ -66,12 +63,6 @@ class Settings(BaseSettings):
     )
     telemetry_db: Path = Field(
         description="Read-only network telemetry (flow records, DNS response metadata and Diameter signaling). Create with: uv run python -m flood_agent.generator data/telemetry.db"
-    )
-    results_db: Path = Field(
-        description="The single-user results database from before Users. Not used: the app deletes this file when it starts."
-    )
-    app_db: Path = Field(
-        description="The single-user app database from before Users. Not used: the app deletes this file when it starts."
     )
     semantic_layer: Path = Field(
         description="Hand-authored Semantic Layer."

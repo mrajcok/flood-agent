@@ -1,17 +1,3 @@
-"""Cells, typed: an AI Cell, a SQL Cell or a Markdown Cell, each with its typed Draft and (AI and SQL Cells) what
-they need of their latest Run.
-
-`typed_cell` builds one from the row Notebook storage returns. Missing settings in old stored rows are filled in
-there, once: a missing model becomes the default model, a missing row cap the default row cap. Nothing downstream
-defaults again.
-
-Each AI and SQL Cell answers what its Draft would run as: its prompt or statement, and its Run settings.
-
-Each AI and SQL Cell answers whether it is edited: whether its Draft differs from its latest Run.
-
-Each Cell answers `cannot_run()`: why it cannot be Run (a plain, value-free reason), or None if it can.
-"""
-
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -34,7 +20,6 @@ def _differs(text: str, ran: str, settings: object, ran_settings: object) -> boo
 
 @dataclass(frozen=True)
 class AiRunSettings:
-    """What an AI Cell runs with besides its prompt."""
 
     model: str
     effort: str | None
@@ -46,8 +31,7 @@ class AiRunSettings:
 
     @classmethod
     def from_stored(cls, s: dict) -> "AiRunSettings":
-        """From the settings a Run recorded (see `stored`)."""
-        return cls(s["model"], s.get("effort"), s["max_rows"], tuple(s.get("scope") or ()))
+        return cls(s["model"], s["effort"], s["max_rows"], tuple(s["scope"]))
 
     def stored(self) -> dict:
         """As a Run records them (a stored format: keep its keys)."""
@@ -68,7 +52,6 @@ class AiDraft:
 
 @dataclass(frozen=True)
 class LatestAiRun:
-    """What an AI Cell needs of its latest Run: its id, the prompt it ran and its settings."""
 
     id: str
     prompt: str
@@ -95,7 +78,7 @@ class AiCell:
     @property
     def edited(self) -> bool:
         """Whether its Draft differs from its latest Run: the prompt compared ignoring spacing, the settings exactly.
-        Never, with no Run. (The page's live check in cell_ai.html mirrors this.)"""
+        Never, with no Run."""
         return self.run is not None and _differs(self.prompt, self.run.prompt, self.run_settings, self.run.settings)
 
     def cannot_run(self) -> str | None:
@@ -105,15 +88,14 @@ class AiCell:
 
 @dataclass(frozen=True)
 class SqlRunSettings:
-    """What a SQL Cell runs with besides its statement. `command` is "" for a query."""
+    """`command` is "" for a query."""
 
     max_rows: int
     command: str
 
     @classmethod
     def from_stored(cls, s: dict) -> "SqlRunSettings":
-        """From the settings a Run recorded (see `stored`)."""
-        return cls(s["max_rows"], s.get("command") or "")
+        return cls(s["max_rows"], s["command"])
 
     def stored(self) -> dict:
         """As a Run records them (a stored format: keep its keys)."""
@@ -136,7 +118,6 @@ class SqlDraft:
 
 @dataclass(frozen=True)
 class LatestSqlRun:
-    """What a SQL Cell needs of its latest Run: its id, the statement it ran and its settings."""
 
     id: str
     statement: str
@@ -164,13 +145,13 @@ class SqlCell:
     @property
     def edited(self) -> bool:
         """Whether its Draft differs from its latest Run: the statement compared ignoring spacing, the settings
-        exactly. Never, with no Run. (The page's live check in cell_sql.html mirrors this.)"""
+        exactly. Never, with no Run."""
         return self.run is not None and _differs(self.statement, self.run.statement, self.run_settings,
                                                  self.run.settings)
 
     def cannot_run(self) -> str | None:
         """Why its Draft cannot be Run (a plain, value-free reason), or None if it can be. The page's Alpine
-        `runnable` getter (cell_sql.html) mirrors some of these rules as the user types."""
+        `runnable` getter (cell_sql.html) mirrors some of these rules as the user types (tests/test_cannot_run_browser.py)."""
         draft, command = self.draft, self.draft.settings.command
         if command:
             return "Pick a table to describe" if command == DESCRIBE_TABLE and not draft.table.strip() else None
@@ -199,42 +180,34 @@ NEVER_RUN = "A Markdown Cell is never Run"
 
 @dataclass(frozen=True)
 class MarkdownCell:
-    """Never Run, so it has no Run."""
 
     id: str
     notebook_id: str
     draft: MarkdownDraft
 
     def cannot_run(self) -> str | None:
-        """Always: a Markdown Cell is never Run."""
         return NEVER_RUN
 
 
 Cell = AiCell | SqlCell | MarkdownCell
 
 
-def typed_cell(row: dict, default_model: str) -> Cell:
-    """The typed Cell for a row from Notebook storage ({id, notebook_id, kind, draft, run}). `default_model` (from
-    config) stands in for a missing model."""
+def typed_cell(row: dict) -> Cell:
+    """The typed Cell for a row from Notebook storage ({id, notebook_id, kind, draft, run})."""
     draft, run = row["draft"], row["run"]
     if row["kind"] == AI:
-        settings = AiRunSettings(draft.get("model") or default_model, draft.get("effort"),
-                                 draft.get("max_rows") or DEFAULT_MAX_ROWS, tuple(draft.get("scope") or ()))
         latest = LatestAiRun(run["id"], run["prompt"], AiRunSettings.from_stored(run["settings"])) if run else None
-        ai_draft = AiDraft(draft.get("prompt", ""), settings, bool(draft.get("scope_manual")))
+        ai_draft = AiDraft(draft["prompt"], AiRunSettings.from_stored(draft), draft["scope_manual"])
         return AiCell(row["id"], row["notebook_id"], ai_draft, latest)
     if row["kind"] == SQL:
-        settings = SqlRunSettings(draft.get("max_rows") or DEFAULT_MAX_ROWS, draft.get("command") or "")
         latest_sql = LatestSqlRun(run["id"], run["prompt"], SqlRunSettings.from_stored(run["settings"])) if run else None
-        return SqlCell(row["id"], row["notebook_id"], SqlDraft(draft.get("sql", ""), settings, draft.get("table") or ""),
-                       latest_sql)
+        sql_draft = SqlDraft(draft["sql"], SqlRunSettings.from_stored(draft), draft["table"])
+        return SqlCell(row["id"], row["notebook_id"], sql_draft, latest_sql)
     if row["kind"] == MARKDOWN:
         return MarkdownCell(row["id"], row["notebook_id"], MarkdownDraft(
-            draft.get("text", ""), bool(draft.get("send_to_ai")), tuple(draft.get("displays") or ())))
+            draft["text"], draft["send_to_ai"], tuple(draft["displays"])))
     raise ValueError(f"unknown Cell kind {row['kind']!r}")
 
-
-# --- saving a Draft ---------------------------------------------------------------------------------------------
 
 Draft = AiDraft | SqlDraft | MarkdownDraft
 
@@ -242,7 +215,6 @@ _KIND_OF_DRAFT = {AiDraft: AI, SqlDraft: SQL, MarkdownDraft: MARKDOWN}
 
 
 def kind_of(draft: Draft) -> str:
-    """The Cell kind a Draft is for."""
     return _KIND_OF_DRAFT[type(draft)]
 
 
@@ -252,19 +224,14 @@ def save_draft(notebooks: NotebookStore, cell_id: str, draft: Draft) -> None:
     notebooks.replace_draft(cell_id, kind_of(draft), draft.stored())
 
 
-# --- Can run ---------------------------------------------------------------------------------------------------
-
 
 class CannotRun(Exception):
     """The Cell cannot be Run; the message is the plain, value-free reason (see each Cell's `cannot_run`)."""
 
 
-# --- Starting Drafts --------------------------------------------------------------------------------------------
-
 
 @dataclass(frozen=True)
 class ModelEfforts:
-    """The Efforts a model offers (from the curated model list) and its default Effort."""
 
     efforts: tuple[str, ...]
     default_effort: str | None

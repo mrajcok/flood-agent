@@ -1,21 +1,5 @@
-"""MCP server. Exposes exactly the LLM-facing tools.
-
-No tool here returns rows: `run_query` returns Query Metadata, `run_count_query` returns a
-single Count (the ADR 0001 exception), `show_table` records a Display definition. Rows reach the
-browser only through the Agent's internal data path.
-
-`create_server(settings)` builds the server from static `ServerSettings`. In production it runs
-as a stdio subprocess (`python -m flood_agent.mcp_server`) and reads those settings from the
-launch environment the Agent passes it: TELEMETRY_DB, USERS_DIR, USER_NAMES, QUERY_TIMEOUT_S,
-CHART_ROW_CAP and TELEMETRY_TABLES. There are no fallbacks. Most tests run it in-process
-(`tests/conftest.py`).
-
-Per-call context arrives with every tool call in the MCP request `_meta`, set by the Agent and
-never a tool argument, so the LLM never sees it: the User the call is for (`flood_agent/user`) and
-the AI Cell's row cap (`flood_agent/max_result_rows`). A call opens that User's results database and
-Table Catalog and no other User's. Tables are not scoped to a Notebook (ADR 0003): every call may
-read and show any of the User's live Result Tables, and read any of their Lookup Tables.
-"""
+"""The LLM-facing tools. None returns rows (ADR 0001); per-call context arrives in the request `_meta` (ADR 0002),
+and a call opens only the databases of the User it names (ADR 0003)."""
 
 import functools
 import json
@@ -247,10 +231,8 @@ def _spec_problem(node, fields: set[str], top: bool = True) -> str | None:
 
 
 def create_server(settings: ServerSettings, clock: Callable[[], int] | None = None) -> FastMCP:
-    """The MCP server with its tools bound to these static settings. Each call reads the calling User's tables through a
-    read-only Catalog view, whose liveness is worked out from `clock` (epoch ms; the wall clock by default), and
-    queries through the server's own query runner over that User's results database (ADR 0002), which lets a SELECT
-    read any of their live Result Tables, Saved Tables or Lookup Tables (ADR 0003)."""
+    """The MCP server with its tools bound to these static settings. `clock` (epoch ms; the wall clock by default)
+    decides which tables are live."""
     mcp = FastMCP("flood-agent")
 
     def for_caller(ctx: Context) -> tuple[CatalogView, queries.QueryRunner]:

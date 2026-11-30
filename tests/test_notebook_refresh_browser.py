@@ -1,5 +1,3 @@
-"""Refresh in a notebook, in a real browser: an AI Cell's Count Display refreshes in place and the cell keeps its Run."""
-
 from conftest import Clock, ScriptedLLM, tool_call
 from playwright.sync_api import expect
 from test_notebook_browser import open_new_notebook, run, tick, write_prompt

@@ -1,5 +1,3 @@
-"""The terminal log lines start with an HH:MM:SS time."""
-
 import logging
 import logging.config
 import re

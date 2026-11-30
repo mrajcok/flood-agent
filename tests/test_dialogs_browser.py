@@ -1,5 +1,3 @@
-"""The Create lookup table and delete notebook / cell dialogs, driven in headless system Chrome."""
-
 from conftest import ScriptedLLM, table_script
 from playwright.sync_api import expect
 from test_notebook_browser import run_in_new_notebook

@@ -1,5 +1,3 @@
-"""Result Table chaining across cells and expiry, through the Agent notebook seam and thin HTTP layer."""
-
 import pytest
 from conftest import (
     Clock,
@@ -84,7 +82,7 @@ async def test_result_tables_expire_after_retention_from_creation_despite_later_
     clock = Clock()
     agent, llm, nb, name = await run_first(make_agent, clock=clock, result_ttl_ms=HOUR)
     clock.ms += HOUR - 1
-    assert agent.fetch_rows(name)["rows"]  # still live
+    assert agent.fetch_rows(name)["rows"]
     llm.steps = [[TextChunk("hi")]]
     await collect(agent, "later activity", nb, scope=("flows",))  # does not extend the table's life
     clock.ms += 2

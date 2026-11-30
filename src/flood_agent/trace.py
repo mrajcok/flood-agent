@@ -1,14 +1,4 @@
-"""The per-turn Trace: what passed between the Agent and the LLM, for the user only.
-
-A Trace is a plain JSON-able dict: turn-level `model` and `system_prompt`, an ordered list of
-`entries`, and `totals`. It is stored in `turns.trace` and rendered by `templates/trace.html`.
-It is never part of any message sent to the LLM.
-
-Entry kinds: llm_step, tool_call, query_error, result_table, chart_spec, flag, stopped (the user stopped the turn)
-(`flag`: {"type": "ip"|"number"|"domain", "token": str}, one per unseen value in a completed reply), scope_added
-(`{"tables", "labels", "message"}`: tables the Run added to its Semantic Layer scope, those ticked on the Cell or one
-the LLM added with add_to_scope, and what the LLM was sent).
-"""
+"""The Trace: what passed between the Agent and the LLM, for the user only. It is never sent to the LLM."""
 
 import time
 

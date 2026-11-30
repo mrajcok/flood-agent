@@ -1,5 +1,3 @@
-"""The SQL Cell time picker in a real browser: the Time button, a chip per TIMESTAMP literal, and the popup."""
-
 import re
 
 from conftest import ScriptedLLM

@@ -1,5 +1,3 @@
-"""Stopping a running AI Cell: what it had produced is kept, and its events still end with a Trace."""
-
 import asyncio
 
 import pytest

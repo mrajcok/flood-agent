@@ -1,6 +1,4 @@
-"""Absolute times written as UTC `TIMESTAMP '...'` literals (spec #226), tested through the query runner.
-
-The test flows end at 2023-11-14 22:13:20.999, 22:13:21.999 and 22:13:22.999 UTC (dports 8443, 8443 and 9053)."""
+"""The test flows end at 2023-11-14 22:13:20.999, 22:13:21.999 and 22:13:22.999 UTC (dports 8443, 8443 and 9053)."""
 
 import pytest
 from conftest import table_made

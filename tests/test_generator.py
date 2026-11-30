@@ -1,5 +1,3 @@
-"""Generator behaviour: reproducible, attacks recorded, ordered, indexed, no window written."""
-
 import hashlib
 import ipaddress
 import json

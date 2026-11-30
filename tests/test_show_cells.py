@@ -1,5 +1,3 @@
-"""SHOW / DESCRIBE SQL Cells (the Command drop-down), through the SQL Cell Run module; the AI Cell below through the Agent."""
-
 from conftest import ScriptedLLM, add_ai_cell, add_sql_cell
 from test_sql_cells import SELECT, run, run_of
 

@@ -1,5 +1,3 @@
-"""Comparison rules: how a model's Result Table is judged against the reference."""
-
 from flood_agent.evalset.compare import compare
 
 REF_COLS = ["sip", "total_bytes"]

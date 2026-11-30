@@ -133,7 +133,6 @@ def format_rows(parsed: ParsedRows, sep: str) -> str:
 
 
 def connect(results_db: Path, read_only: bool = False) -> sqlite3.Connection:
-    """A connection to the results database, opened read-only if `read_only`."""
     if read_only:
         return sqlite3.connect(f"file:{results_db}?mode=ro", uri=True, timeout=5)
     return sqlite3.connect(results_db)

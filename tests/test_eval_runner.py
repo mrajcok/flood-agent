@@ -1,5 +1,3 @@
-"""The eval runner, driven through the real Agent turn entrypoint with the scripted fake LLM."""
-
 import json
 from pathlib import Path
 

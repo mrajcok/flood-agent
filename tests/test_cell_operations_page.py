@@ -1,5 +1,3 @@
-"""Cell operations through the page's routes."""
-
 import re
 
 from conftest import ScriptedLLM, cell_ids, draft_of

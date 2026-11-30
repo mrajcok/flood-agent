@@ -1,6 +1,3 @@
-"""A Cell that cannot be Run is refused by the Agent before a Run starts: no Run is recorded and the latest Run and
-its output stay."""
-
 from dataclasses import replace
 
 import pytest

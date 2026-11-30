@@ -1,5 +1,3 @@
-"""Signing in to the web app: who gets in, how a session ends, and which requests are refused."""
-
 from urllib.parse import parse_qs, urlsplit
 
 import pytest

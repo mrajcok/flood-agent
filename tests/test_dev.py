@@ -1,5 +1,3 @@
-"""The dev entry point watches the files that make up the app."""
-
 import subprocess
 import sys
 from pathlib import Path

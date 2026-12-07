@@ -790,11 +790,11 @@ def ask(client, message: str, notebook: str | None = None, **data) -> tuple[str,
     return notebook, cell, client.get(f"/n/{notebook}/cells/{cell}/stream").text
 
 
-def register_table(catalog, name: str, cell_id: str = "cell-1", run: int = 1, *args, **kwargs) -> None:
-    """Register a Result Table in a Catalog as made by Run `run` of cell `cell_id`."""
+def register_table(catalog, name: str, cell_id: str = "cell-1", run: int = 1, *args, **kwargs) -> int:
+    """Register a Result Table in a Catalog as made by Run `run` of cell `cell_id`; returns its id."""
     kwargs.setdefault("sql", "SELECT * FROM flows")
     kwargs.setdefault("max_rows", 1000)
-    catalog.register_for(CellRun(cell_id, f"run-{run}"), name, *args, **kwargs)
+    return catalog.register_for(CellRun(cell_id, f"run-{run}"), name, *args, **kwargs)
 
 
 def run_of(agent: Agent, notebook: str, index: int = -1) -> Any:

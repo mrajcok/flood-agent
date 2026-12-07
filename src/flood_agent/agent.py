@@ -83,8 +83,7 @@ def build_parts(config: AgentConfig, user: str, semantic_layer: SemanticLayer, c
                          lambda name: tables.recorded_sources(name), lambda name: tables.holds(name))
     tables = Catalog(
         databases.app_db, config.clock, config.result_ttl_ms, restricted_columns_by_table=semantic_layer.restricted_columns(),
-        results_db=databases.results_db, on_rename=store.follow_rename,  # Displays follow a table's new name
-        runner=runner,
+        results_db=databases.results_db, runner=runner,
     )
     replacement = TableReplacement(tables, runner)
     sql_cells = SqlCellRuns(store, tables, replacement, runner, config.clock)

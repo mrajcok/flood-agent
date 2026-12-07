@@ -49,6 +49,7 @@ class TableDescribed:
 class DisplayMade:
     """A table or chart Display, with an optional note for the LLM."""
     display: dict
+    table_id: int = field(metadata=_INTERNAL)
     note: str | None = None
 
 
@@ -145,7 +146,7 @@ def decode(text: str) -> Outcome:
 _TYPES: dict[str, Any] = {
     "result_table": str, "columns": list, "row_count": int, "truncated_to": int, "note": str, "count": int,
     "name": str, "kind": str, "display": dict, "error": str, "raw_error": str, "executed_sql": str,
-    "raw_content": str, "sources": list, "table": str,
+    "raw_content": str, "sources": list, "table": str, "table_id": int,
 }
 
 

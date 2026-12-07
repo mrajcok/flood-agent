@@ -19,10 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from flood_agent import dev_tools, lookup_tables, sign_in
+from flood_agent import chart_spec, dev_tools, lookup_tables, sign_in
 from flood_agent.agent import Agent, RefreshFailed, UserSpace
 from flood_agent.ai_cell_context import without_stop_note
-from flood_agent.ai_cell_run import resolve_chart_data
 from flood_agent.catalog import TableExpired
 from flood_agent.cell import (
     AiCell,
@@ -256,14 +255,17 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             raise HTTPException(422, f"{spec.label} does not offer reasoning effort {raw!r}")
         return raw
 
-    def display_item(item: dict, expired: set[str]) -> dict:
+    def display_item(item: dict) -> dict:
         """A saved Display with what its template needs: the URLs it loads through, a chart's resolved
         spec, and whether its table has expired."""
         if item["kind"] == COUNT_KIND:
             return item
-        extra = {**_table_display_urls(item["result_table"]), "expired": item["result_table"] in expired}
+        table = item["result_table"]
+        if table is None:
+            return {**item, "expired": True}
+        extra = _table_display_urls(table)
         if item["kind"] == "chart":
-            extra["spec_json"] = json.dumps(resolve_chart_data(item["spec"], item["result_table"]))
+            extra["spec_json"] = json.dumps(chart_spec.to_shown(item["spec"], table))
         return {**item, **extra}
 
     def model_picker() -> dict:
@@ -280,15 +282,13 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         """What a Cell's finished (or stopped) Run shows under its prompt: the answer's text and its Displays, in
         order. An AI Cell's Count Displays refresh; a SQL Cell's do not (its Run is its refresh)."""
         transcript = space.notebooks.run_transcript(cell.notebook_id, cell.id)
-        shown = {i["result_table"] for i in transcript if i["type"] == "display" and i["result_table"]}
-        expired = shown - space.tables.live_among(shown)
         items: list[dict] = []
         for item in transcript:
             if item["type"] == "display":
                 if item["kind"] == COUNT_KIND:  # its id is a notebook row: it refreshes through the notebook's endpoint
                     item = {**item, "display_id": item["display_id"] if refreshable_counts else None,
                             "refresh_url": NOTEBOOK_COUNT_REFRESH.format(item["display_id"])}
-                items.append(display_item(item, expired))
+                items.append(display_item(item))
                 continue
             m = item["message"]
             if m["role"] == "assistant" and m.get("content"):
@@ -306,11 +306,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         return as_of if as_of > run["finished_at"] else None
 
     def markdown_view(space: UserSpace, cell: MarkdownCell) -> dict:
-        embedded = cell.draft.displays
-        tables = {d["table"] for d in embedded}
-        expired = tables - space.tables.live_among(tables)
-        displays = [display_item({"kind": d["kind"], "result_table": d["table"], "spec": d.get("spec"), "columns": []},
-                                 expired) for d in embedded]
+        displays = [display_item(d) for d in space.notebooks.embedded_displays(cell)]
         return {"id": cell.id, "notebook_id": cell.notebook_id, "kind": MARKDOWN,
                 "text": cell.draft.text, "send_to_ai": cell.draft.send_to_ai, "displays": displays}
 

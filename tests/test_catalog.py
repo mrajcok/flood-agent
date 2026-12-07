@@ -66,19 +66,19 @@ def test_unknown_name_is_not_found_and_not_a_member(world):
 
 def test_table_is_live_until_the_exact_expiry_instant_with_no_sweep(world, clock):
     catalog, cid = world
-    register_table(catalog, "rt_a", cid, 1)
+    table_id = register_table(catalog, "rt_a", cid, 1)
     start = clock.now
 
     clock.now = start + HOUR - 1
     assert "rt_a" in catalog and catalog["rt_a"].expires_in_ms == 1
-    assert catalog.live_among(["rt_a"]) == {"rt_a"}
+    assert catalog.live_names([table_id]) == {table_id: "rt_a"}
     assert [t.name for t in catalog.tables_of_cell(cid)] == ["rt_a"]
 
     clock.now = start + HOUR
     assert "rt_a" not in catalog
     with pytest.raises(TableExpired):
         catalog["rt_a"]
-    assert catalog.live_among(["rt_a"]) == set()
+    assert catalog.live_names([table_id]) == {}
     assert catalog.tables_of_cell(cid) == []
     assert catalog.names() == []
 
@@ -100,13 +100,13 @@ def test_retention_is_fixed_at_registration(tmp_path, clock, query_runner):
     assert changed["rt_b"].retention_ms == DAY
 
 
-def test_live_among_returns_only_live_names(world, clock):
+def test_live_names_gives_only_the_live_tables(world, clock):
     catalog, cid = world
-    register_table(catalog, "rt_old", cid, 1)
+    old = register_table(catalog, "rt_old", cid, 1)
     clock.now += HOUR
-    register_table(catalog, "rt_new", cid, 2)
+    new = register_table(catalog, "rt_new", cid, 2)
 
-    assert catalog.live_among(["rt_old", "rt_new", "unknown"]) == {"rt_new"}
+    assert catalog.live_names([old, new, new + 1]) == {new: "rt_new"}
 
 
 def test_a_cells_tables_are_its_own_live_ones_in_creation_order(world, clock, tmp_path):

@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 """Raise this with every change to the schema: a database of any other version is refused."""
 
 SCHEMA = """
@@ -50,12 +50,14 @@ CREATE TABLE run_displays (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   message_id INTEGER NOT NULL REFERENCES run_messages(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
-  result_table TEXT,
+  table_id INTEGER REFERENCES result_tables(id) ON DELETE SET NULL,  -- NULL: expired, or a count
   definition TEXT NOT NULL
 );
 CREATE INDEX run_displays_message ON run_displays(message_id);
+CREATE INDEX run_displays_table ON run_displays(table_id);
 CREATE TABLE result_tables (
-  name TEXT PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: a Markdown Cell's Draft holds ids no foreign key protects
+  name TEXT NOT NULL UNIQUE,
   cell_id TEXT NOT NULL,  -- not foreign keys: a table outlives its Cell and Run (ADR 0003, 0004)
   run_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,

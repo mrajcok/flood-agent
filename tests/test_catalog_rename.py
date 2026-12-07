@@ -31,12 +31,12 @@ def physical(results_db) -> set[str]:
         return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
-def make(tmp_path, runner, on_rename=None, telemetry=FLOWS):
+def make(tmp_path, runner, telemetry=FLOWS):
     """(catalog, cell id, results db path) with one Result Table, registered and physical, 1-day default."""
     app_db, results_db = tmp_path / "app.db", databases_for_test(tmp_path).results_db
     clock = Clock()
     catalog = Catalog(app_db, clock, default_retention_ms=DAY, restricted_columns_by_table=telemetry, results_db=results_db,
-                      on_rename=on_rename, runner=runner)
+                      runner=runner)
     cid = "cell-1"
     with closing(sqlite3.connect(results_db)) as con, con:
         con.execute(f'CREATE TABLE "{RT}" (n INTEGER)')
@@ -57,7 +57,7 @@ def test_rename_lowercases_and_every_lookup_ignores_case(tmp_path, query_runner)
 
     assert table.name == "mytable" and table.kind == "saved"
     assert catalog["MyTable"].name == "mytable" and "MYTABLE" in catalog
-    assert catalog.names() == ["mytable"] and catalog.live_among(["MyTable"]) == {"mytable"}
+    assert catalog.names() == ["mytable"]
     assert "mytable" in physical(results_db) and RT not in physical(results_db)
     assert RT not in catalog
 
@@ -133,23 +133,12 @@ def test_a_name_held_by_a_dropped_table_is_reported_as_taken(tmp_path, query_run
     assert catalog[RT].name == RT and RT in physical(results_db)
 
 
-def test_the_hook_runs_in_the_registry_transaction_and_sees_old_and_new(tmp_path, query_runner):
-    seen = []
-
-    def hook(con, old, new):
-        seen.append((old, new, con.execute("SELECT name FROM result_tables").fetchall()[0][0]))
-
-    catalog, _, _ = make(tmp_path, query_runner(), on_rename=hook)
-    catalog.update(RT, "Kept")
-    assert seen == [(RT, "kept", "kept")]
-
-
 def test_when_the_registry_update_fails_the_physical_rename_is_undone(tmp_path, query_runner):
-    def hook(con, old, new):
-        raise RuntimeError("boom")
-
-    catalog, _, results_db = make(tmp_path, query_runner(), on_rename=hook)
-    with pytest.raises(RuntimeError):
+    catalog, _, results_db = make(tmp_path, query_runner())
+    with closing(sqlite3.connect(catalog.path)) as con, con:
+        con.execute("CREATE TRIGGER fail_rename BEFORE UPDATE OF name ON result_tables "
+                    "BEGIN SELECT * FROM missing; END")
+    with pytest.raises(sqlite3.OperationalError):
         catalog.update(RT, "kept")
     assert catalog[RT].name == RT
     assert RT in physical(results_db) and "kept" not in physical(results_db)

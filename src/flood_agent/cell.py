@@ -164,7 +164,9 @@ class SqlCell:
 
 @dataclass(frozen=True)
 class MarkdownDraft:
-    """Its text, whether it is sent to the AI Cells below, and its embedded Displays (each {kind, table, spec?})."""
+    """Its text, whether it is sent to the AI Cells below, and its embedded Displays (each {kind, table_id, table,
+    spec?}). A Display's `table` is its table's name when embedded, for the note those Cells are sent and nothing else:
+    the table may have another name now."""
 
     text: str
     send_to_ai: bool

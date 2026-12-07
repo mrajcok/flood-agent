@@ -94,6 +94,7 @@ class Table:
     run_id: str = ""
     created_at_ms: int = 0  # when it was registered; never changes (as_of_ms moves on a Refresh)
     sources: Sources = None  # the Telemetry tables its data came from (ADR 0008); None: not known
+    id: int = 0  # kept through a rename and never reused; internal (users and the LLM use the name)
 
     @property
     def owner(self) -> Owner:
@@ -238,7 +239,7 @@ class CatalogView:
             retention_ms=row["retention_ms"], expires_in_ms=row["rows_at"] + row["retention_ms"] - self._now(),
             as_of_ms=row["rows_at"], sql=row["sql"], max_rows=row["max_rows"],
             policy=self.policy, cell_id=row["cell_id"], run_id=row["run_id"], created_at_ms=row["created_at"],
-            sources=_sources(row["sources"]),
+            sources=_sources(row["sources"]), id=row["id"],
         )
 
     @staticmethod
@@ -265,15 +266,16 @@ class CatalogView:
             return False
         return True
 
-    def live_among(self, names: Iterable[str]) -> set[str]:
-        """The subset of `names` that are live Result or Saved Tables (one query per 500 names)."""
-        names, now, out = list({canonical(n) for n in names}), self._now(), set()
+    def live_names(self, ids: Iterable[int]) -> dict[int, str]:
+        """The current names of the tables with these ids, by id, leaving out those that are not live (one query per
+        500 ids)."""
+        wanted, now, out = list(set(ids)), self._now(), {}
         with closing(self._connect()) as con:
-            for i in range(0, len(names), 500):
-                chunk = names[i:i + 500]
+            for i in range(0, len(wanted), 500):
+                chunk = wanted[i:i + 500]
                 marks = ",".join("?" * len(chunk))
-                out.update(r["name"] for r in con.execute(
-                    f"SELECT * FROM result_tables WHERE name IN ({marks})", chunk) if self._is_live(r, now))
+                out.update((r["id"], r["name"]) for r in con.execute(
+                    f"SELECT * FROM result_tables WHERE id IN ({marks})", chunk) if self._is_live(r, now))
         return out
 
     def tables_of_run(self, cell_id: str, run_id: str) -> list[Table]:
@@ -331,16 +333,12 @@ class Catalog(CatalogView):
     def __init__(
         self, app_db: Path, clock: Callable[[], int] = _now, default_retention_ms: int = DAY_MS,
         restricted_columns_by_table: Mapping[str, tuple[str, ...]] = MappingProxyType({}),
-        results_db: Path | None = None,
-        on_rename: Callable[[sqlite3.Connection, str, str], None] | None = None, *, runner: QueryRunner,
+        results_db: Path | None = None, *, runner: QueryRunner,
     ):
-        """`default_retention_ms` is the Retention a new Result Table is given (kept in `policy`). `on_rename(con, old, new)` is
-        the store's hook: it runs in the same app-database transaction as the registry rename, to update
-        whatever else shows the old name (Displays and Chart Specs), so the Catalog never knows their schema.
-        `runner`, over the same results database, renames and drops tables there."""
+        """`default_retention_ms` is the Retention a new Result Table is given (kept in `policy`). `runner`, over the
+        same results database, renames and drops tables there."""
         super().__init__(app_db, clock, restricted_columns_by_table, results_db, _read_only=False,
                          default_retention_ms=default_retention_ms)
-        self._on_rename = on_rename
         self._runner = runner
         self._swapping = threading.RLock()  # held while what is under a table's name changes
 
@@ -355,8 +353,8 @@ class Catalog(CatalogView):
     def register_for(
         self, owner: Owner, name: str, title: str = "", columns: list[dict] | None = None,
         *, sql: str, max_rows: int, truncated: bool = False, sources: Sources = None,
-    ) -> None:
-        """Record a new Result Table made by `owner`, with the current default Retention. `sql` and
+    ) -> int:
+        """Record a new Result Table made by `owner`, with the current default Retention; returns its id. `sql` and
         `max_rows` (the query and the row cap it ran under) are what Refresh runs again. `sources` is the record of
         where its data came from; None, not known, makes it a Restricted Table.
 
@@ -365,16 +363,17 @@ class Catalog(CatalogView):
         now = self._now()
         with closing(self._connect()) as con, con:
             added = con.execute(
-                "INSERT OR IGNORE INTO result_tables(name, cell_id, run_id, created_at, rows_at, title,"
+                "INSERT INTO result_tables(name, cell_id, run_id, created_at, rows_at, title,"
                 " columns, truncated, retention_ms, sql, max_rows, sources)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
                 (canonical(name), owner.cell_id, owner.run_id, now, now, title, json.dumps(columns or []),
                  truncated, self.default_retention_ms, sql, max_rows, sources_json(sources)),
-            ).rowcount
-            if not added:
+            ).fetchone()
+            if added is None:
                 con.execute("UPDATE result_tables SET sources=NULL WHERE name=?", (canonical(name),))
-        if not added:  # raised here, so that the write above is committed
+        if added is None:  # raised here, so that the write above is committed
             raise NameHeld(f"A table named {canonical(name)} is already registered.")
+        return added["id"]
 
     def record_replacement(self, after: Table) -> Table:
         """Record, in one write, that live table `after.name` is about to hold fresh rows described by `after`. Its
@@ -498,8 +497,6 @@ class Catalog(CatalogView):
                 con.execute("UPDATE result_tables SET name=? WHERE name=?", (new, old))
                 if retention_ms is not None:
                     con.execute("UPDATE result_tables SET retention_ms=? WHERE name=?", (retention_ms, new))
-                if self._on_rename:
-                    self._on_rename(con, old, new)
         except sqlite3.IntegrityError:
             self._runner.rename(new, old)
             raise ValueError(f"A table named {new} already exists.")

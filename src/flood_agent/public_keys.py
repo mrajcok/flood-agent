@@ -6,7 +6,6 @@ import re
 from contextlib import closing
 from dataclasses import astuple, dataclass
 from pathlib import Path
-from typing import Callable
 
 # pyrage ships no type information.
 from pyrage import RecipientError, ssh, x25519  # pyright: ignore[reportAttributeAccessIssue]
@@ -70,8 +69,7 @@ def _ssh_key(text: str) -> PublicKey:
 class PublicKeys:
     """Where one User's Public Key is kept: at most one, in their app database."""
 
-    def __init__(self, app_db: Path, clock: Callable[[], int]):
-        self._now = clock
+    def __init__(self, app_db: Path):
         self._connect = AppDatabase(app_db).connect
 
     def get(self) -> PublicKey | None:
@@ -82,7 +80,7 @@ class PublicKeys:
     def save(self, key: PublicKey) -> None:
         """Keep `key`, in place of any key already on file."""
         with closing(self._connect()) as con, con:
-            con.execute("INSERT OR REPLACE INTO public_key VALUES (1,?,?,?,?,?)", (*astuple(key), self._now()))
+            con.execute("INSERT OR REPLACE INTO public_key VALUES (1,?,?,?,?)", astuple(key))
 
     def remove(self) -> None:
         with closing(self._connect()) as con, con:

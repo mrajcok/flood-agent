@@ -71,8 +71,8 @@ class TableReplacement:
             if not isinstance(result, ResultTableMade):
                 raise ReplacementFailed(result)
             temp, undo = result.result_table, None
-            after = dataclasses.replace(before, columns=result.columns, truncated_to=result.truncated_to,
-                                        sources=result.sources)
+            after = dataclasses.replace(before, columns=result.columns,
+                                        truncated=result.truncated_to is not None, sources=result.sources)
             if rerun:
                 after = dataclasses.replace(after, cell_id=rerun.owner.cell_id, run_id=rerun.owner.run_id,
                                             title=rerun.title, sql=sql, max_rows=max_rows)

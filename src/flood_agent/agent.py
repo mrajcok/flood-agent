@@ -93,7 +93,7 @@ def build_parts(config: AgentConfig, user: str, semantic_layer: SemanticLayer, c
                           config.choices.spec_of, config.max_llm_steps, config.max_failed_attempts, config.clock)
     notebooks = Notebooks(store, tables, sql_cells, ai_cells, config.choices, semantic_layer, scope)
     return Parts(databases, store, tables, replacement, sql_cells, ai_cells, notebooks, runner,
-                 PublicKeys(databases.app_db, config.clock))
+                 PublicKeys(databases.app_db))
 
 
 class UserSpace:

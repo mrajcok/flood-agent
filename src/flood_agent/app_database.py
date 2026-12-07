@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """Raise this with every change to the schema: a database of any other version is refused."""
 
 SCHEMA = """
@@ -62,28 +62,23 @@ CREATE TABLE result_tables (
   created_at INTEGER NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   columns TEXT NOT NULL DEFAULT '[]',
-  request TEXT NOT NULL DEFAULT '',
   expired INTEGER NOT NULL DEFAULT 0,
-  truncated_to INTEGER,
+  truncated INTEGER NOT NULL,
   retention_ms INTEGER NOT NULL,
   sql TEXT NOT NULL,
   max_rows INTEGER NOT NULL,
-  refreshed_at INTEGER,
+  rows_at INTEGER NOT NULL,
   sources TEXT  -- the Telemetry Database tables its data came from, as a JSON list; NULL: not known (ADR 0008)
 );
 CREATE TABLE lookup_tables (
-  name TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL,
-  columns TEXT NOT NULL DEFAULT '[]',
-  row_count INTEGER NOT NULL DEFAULT 0
+  name TEXT PRIMARY KEY
 );
 CREATE TABLE public_key (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   key_line TEXT NOT NULL,
   type TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
-  comment TEXT NOT NULL,
-  added_at INTEGER NOT NULL
+  comment TEXT NOT NULL
 );
 """
 

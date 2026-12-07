@@ -12,7 +12,8 @@ from typing import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from mcp.types import TextContent
 
 from flood_agent import ai_cell_context, flagging
-from flood_agent.catalog import Catalog, CellRun, Table
+from flood_agent.ai_cell_context import ListedRun, ListedTable
+from flood_agent.catalog import Catalog, CellRun
 from flood_agent.cell import AiCell
 from flood_agent.events import (
     CountEvent,
@@ -98,7 +99,7 @@ class _ActiveRun:
 
     cell_run: CellRun
     prompt: str
-    prompt_tables: Callable[[], list[Table]]
+    prompt_tables: Callable[[], list[ListedTable]]
     session_id: str
     queue: _RunQueue
     model: str
@@ -197,13 +198,15 @@ class AiCellRuns:
         notebook_id, cell_id, prompt, settings = cell.notebook_id, cell.id, cell.prompt, cell.run_settings
         cells_above = ai_cell_context.cells_above(self._store.cells(notebook_id), cell_id)
         context = ai_cell_context.context_above(cells_above, cell_id)
-        history, above, fingerprint = context.messages, context.above, context.fingerprint
+        history, fingerprint = context.messages, context.fingerprint
         run_id = self._store.start_run(cell_id, prompt, settings.stored(), fingerprint)
         run = CellRun(cell_id, run_id)
         session_id = f"notebook-{notebook_id}"  # lets OpenRouter route every step of every cell to one cache
 
-        def prompt_tables() -> list[Table]:
-            return ai_cell_context.listed_result_tables(above, cell_id, run_id, self.tables.tables_of_run)
+        listed_runs = [*context.above, ListedRun(cell_id, run_id, prompt)]
+
+        def prompt_tables() -> list[ListedTable]:
+            return ai_cell_context.listed_result_tables(listed_runs, self.tables.tables_of_run)
 
         queue = _RunQueue()
         scope = self._scope.start_run(cells_above, settings.scope)
@@ -525,8 +528,8 @@ class AiCellRuns:
         title = args.get("title", "")
         self.tables.register_for(
             active.cell_run, made.result_table, title if isinstance(title, str) else "",
-            made.columns, active.prompt, made.truncated_to, sql=args["sql"], max_rows=active.max_rows,
-            sources=made.sources,
+            made.columns, sql=args["sql"], max_rows=active.max_rows,
+            truncated=made.truncated_to is not None, sources=made.sources,
         )
 
     def _prepare_displays(

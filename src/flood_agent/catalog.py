@@ -83,8 +83,7 @@ class Table:
     kind: Literal["result", "saved"]
     title: str
     columns: list[dict]
-    request: str
-    truncated_to: int | None  # the row cap the table was cut to, or None if it is complete
+    truncated: bool  # whether its rows were cut at `max_rows`
     retention_ms: int
     expires_in_ms: int  # from now
     sql: str  # the query that made it, for Refresh
@@ -101,6 +100,10 @@ class Table:
         return CellRun(self.cell_id, self.run_id)
 
     @property
+    def truncated_to(self) -> int | None:
+        return self.max_rows if self.truncated else None
+
+    @property
     def retention_days(self) -> float:
         return self.retention_ms / DAY_MS
 
@@ -109,12 +112,6 @@ class Table:
             "name": self.name, "retention_days": self.retention_days, "expires_in_ms": self.expires_in_ms,
             "as_of_ms": self.as_of_ms, "policy": asdict(self.policy),
         }
-
-
-def _as_of(row: sqlite3.Row) -> int:
-    """When a table's rows are from: its last Refresh, else its creation. Retention counts from here.
-    `created_at` itself never changes, so the order tables are listed in (and the system prompt) is stable."""
-    return row["refreshed_at"] if row["refreshed_at"] is not None else row["created_at"]
 
 
 def _sources(recorded: str | None) -> Sources:
@@ -190,12 +187,6 @@ class CatalogView:
         except (KeyError, TableExpired):
             return None
 
-    def lookups(self) -> list[dict]:
-        """The Lookup Tables registry: name, created time, columns and row count, sorted by name."""
-        with closing(self._connect()) as con:
-            return [{**dict(r), "columns": json.loads(r["columns"])} for r in con.execute(
-                "SELECT name, created_at, columns, row_count FROM lookup_tables ORDER BY name")]
-
     def holds(self, name: str) -> bool:
         """Whether the registry holds `name` (any case) for a Result Table or Saved Table, live or expired. No new
         table may be given such a name."""
@@ -243,16 +234,16 @@ class CatalogView:
             name=row["name"],
             kind="result" if table_names.is_result_table_name(row["name"]) else "saved",
             title=row["title"],
-            columns=json.loads(row["columns"]), request=row["request"], truncated_to=row["truncated_to"],
-            retention_ms=row["retention_ms"], expires_in_ms=_as_of(row) + row["retention_ms"] - self._now(),
-            as_of_ms=_as_of(row), sql=row["sql"], max_rows=row["max_rows"],
+            columns=json.loads(row["columns"]), truncated=bool(row["truncated"]),
+            retention_ms=row["retention_ms"], expires_in_ms=row["rows_at"] + row["retention_ms"] - self._now(),
+            as_of_ms=row["rows_at"], sql=row["sql"], max_rows=row["max_rows"],
             policy=self.policy, cell_id=row["cell_id"], run_id=row["run_id"], created_at_ms=row["created_at"],
             sources=_sources(row["sources"]),
         )
 
     @staticmethod
     def _is_live(row: sqlite3.Row, now: int) -> bool:
-        return not row["expired"] and _as_of(row) + row["retention_ms"] > now
+        return not row["expired"] and row["rows_at"] + row["retention_ms"] > now
 
     def __getitem__(self, name: str) -> Table:
         """The live Result or Saved Table `name` (any case). KeyError if no such table is registered;
@@ -363,7 +354,7 @@ class Catalog(CatalogView):
 
     def register_for(
         self, owner: Owner, name: str, title: str = "", columns: list[dict] | None = None,
-        request: str = "", truncated_to: int | None = None, *, sql: str, max_rows: int, sources: Sources = None,
+        *, sql: str, max_rows: int, truncated: bool = False, sources: Sources = None,
     ) -> None:
         """Record a new Result Table made by `owner`, with the current default Retention. `sql` and
         `max_rows` (the query and the row cap it ran under) are what Refresh runs again. `sources` is the record of
@@ -374,11 +365,11 @@ class Catalog(CatalogView):
         now = self._now()
         with closing(self._connect()) as con, con:
             added = con.execute(
-                "INSERT OR IGNORE INTO result_tables(name, cell_id, run_id, created_at, title,"
-                " columns, request, truncated_to, retention_ms, sql, max_rows, sources)"
+                "INSERT OR IGNORE INTO result_tables(name, cell_id, run_id, created_at, rows_at, title,"
+                " columns, truncated, retention_ms, sql, max_rows, sources)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (canonical(name), owner.cell_id, owner.run_id, now, title, json.dumps(columns or []), request,
-                 truncated_to, self.default_retention_ms, sql, max_rows, sources_json(sources)),
+                (canonical(name), owner.cell_id, owner.run_id, now, now, title, json.dumps(columns or []),
+                 truncated, self.default_retention_ms, sql, max_rows, sources_json(sources)),
             ).rowcount
             if not added:
                 con.execute("UPDATE result_tables SET sources=NULL WHERE name=?", (canonical(name),))
@@ -399,10 +390,10 @@ class Catalog(CatalogView):
 
     def _describe(self, table: Table, as_of_ms: int) -> None:
         with closing(self._connect()) as con, con:
-            con.execute("UPDATE result_tables SET refreshed_at=?, columns=?, truncated_to=?,"
+            con.execute("UPDATE result_tables SET rows_at=?, columns=?, truncated=?,"
                         " cell_id=?, run_id=?, title=?, sql=?, max_rows=?, sources=?"
                         " WHERE name=?",
-                        (as_of_ms, json.dumps(table.columns), table.truncated_to, table.cell_id, table.run_id,
+                        (as_of_ms, json.dumps(table.columns), table.truncated, table.cell_id, table.run_id,
                          table.title, table.sql, table.max_rows, sources_json(table.sources), table.name))
 
     def record_sources(self, name: str, sources: Sources) -> None:
@@ -519,10 +510,7 @@ class Catalog(CatalogView):
     def _register_lookup(self, name: str, parsed: lookup_tables.ParsedRows) -> dict:
         # Not in the results-database transaction: ADR 0003 says what a crash between the two leaves.
         with closing(self._connect()) as con, con:
-            con.execute(
-                "INSERT INTO lookup_tables(name, created_at, columns, row_count) VALUES (?,?,?,?) "
-                "ON CONFLICT(name) DO UPDATE SET columns=excluded.columns, row_count=excluded.row_count",
-                (name, self._now(), json.dumps(parsed.columns), len(parsed.rows)))
+            con.execute("INSERT OR IGNORE INTO lookup_tables(name) VALUES (?)", (name,))
         return {"name": name, "row_count": len(parsed.rows), "columns": parsed.columns}
 
     def add_lookup(self, suffix: str, text: str, overwrite: bool = False) -> dict:
@@ -561,7 +549,7 @@ class Catalog(CatalogView):
             with closing(self._connect()) as app, closing(self._connect_results()) as results:
                 rows = app.execute("SELECT * FROM result_tables").fetchall()
                 registered = {r["name"] for r in rows}
-                due = [r["name"] for r in rows if not r["expired"] and _as_of(r) + r["retention_ms"] <= now]
+                due = [r["name"] for r in rows if not r["expired"] and r["rows_at"] + r["retention_ms"] <= now]
                 physical = [r[0] for r in results.execute("SELECT name FROM sqlite_master WHERE type='table'")]
                 orphans = [n for n in physical if table_names.GENERATED_RE.fullmatch(n) and n not in registered
                            and (_name_time(n) or cutoff) < cutoff]

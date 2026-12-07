@@ -1,8 +1,7 @@
 import json
 from pathlib import Path
 
-from flood_agent import table_names
-from flood_agent.ai_cell_context import SystemPrompt, parse_system_prompt
+from flood_agent.ai_cell_context import ListedTable, SystemPrompt, parse_system_prompt
 from flood_agent.catalog import Table
 from flood_agent.semantic_layer import SYSTEM_INSTRUCTIONS, SemanticLayer
 
@@ -21,13 +20,14 @@ tables:
 """
 
 
-def _table(name, title, request):
-    return Table(name=name, kind="result", title=title, columns=[{"name": "a", "type": "INTEGER"}, {"name": "b", "type": "TEXT"}],
-                 request=request, truncated_to=None, retention_ms=0, expires_in_ms=0, sql="SELECT 1", max_rows=1)
+def _table(name, title, prompt):
+    table = Table(name=name, kind="result", title=title, columns=[{"name": "a", "type": "INTEGER"}, {"name": "b", "type": "TEXT"}],
+                  truncated=False, retention_ms=0, expires_in_ms=0, sql="SELECT 1", max_rows=1)
+    return ListedTable(table, prompt)
 
 
 AI = [_table("rt_1", "Top talkers", "show top talkers")]
-SQL = AI + [_table("rt_2", "Port 53", table_names.SQL_CELL_REQUEST)]
+SQL = AI + [_table("rt_2", "Port 53", None)]
 
 
 def _layer(tmp_path):

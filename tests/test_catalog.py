@@ -41,12 +41,12 @@ def world(tmp_path, clock, query_runner):
 def test_registered_table_is_indexable_with_its_record(world):
     catalog, cid = world
     columns = [{"name": "n", "type": "INTEGER"}]
-    register_table(catalog, "rt_20260101_000000", cid, 7, "Top ports", columns, "show ports", 500)
+    register_table(catalog, "rt_20260101_000000", cid, 7, "Top ports", columns, truncated=True, max_rows=500)
 
     table = catalog["rt_20260101_000000"]
 
     assert (table.name, table.kind, table.owner) == ("rt_20260101_000000", "result", CellRun(cid, "run-7"))
-    assert (table.title, table.columns, table.request, table.truncated_to) == ("Top ports", columns, "show ports", 500)
+    assert (table.title, table.columns, table.truncated_to) == ("Top ports", columns, 500)
     assert (table.retention_ms, table.expires_in_ms) == (HOUR, HOUR)
     assert "rt_20260101_000000" in catalog
 
@@ -132,7 +132,7 @@ def test_read_only_view_reads_but_has_no_write_operations_and_cannot_write(world
     with closing(view._connect()) as con, pytest.raises(sqlite3.OperationalError):
         con.execute("DELETE FROM result_tables")
     with closing(view._connect()) as con, pytest.raises(sqlite3.OperationalError):
-        con.execute("INSERT INTO lookup_tables(name, created_at) VALUES ('lookup_x', 1)")
+        con.execute("INSERT INTO lookup_tables(name) VALUES ('lookup_x')")
     assert "rt_20260101_000000" in catalog
 
 
@@ -143,7 +143,7 @@ def test_kind_of_any_case_covers_telemetry_result_saved_lookup_and_unknown(tmp_p
     register_table(catalog, "rt_20260101_000000", cid, 1)
     register_table(catalog, "busy_ports", cid, 1)
     with closing(sqlite3.connect(app_db)) as con, con:
-        con.execute("INSERT INTO lookup_tables(name, created_at) VALUES ('lookup_ips', 1)")
+        con.execute("INSERT INTO lookup_tables(name) VALUES ('lookup_ips')")
     view = CatalogView(app_db, clock, FLOWS)
 
     kinds = {n: view.kind_of(n) for n in ("FLOWS", "rt_20260101_000000", "Busy_Ports", "lookup_IPS", "nope")}

@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence, get_args
 
+from flood_agent.app_database import AppDatabase
 from flood_agent.cell_kinds import AI, MARKDOWN
 
 COUNT_KIND = "count"  # the kind of a Count Display, among table and chart Displays
@@ -33,53 +34,6 @@ def rename_data_source(node: Any, old: str, new: str) -> Any:
     return node
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS notebooks (
-  id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  last_activity_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS cells (
-  id TEXT PRIMARY KEY,
-  notebook_id TEXT NOT NULL REFERENCES notebooks(id),
-  position INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  draft TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS cells_notebook ON cells(notebook_id, position);
-CREATE TABLE IF NOT EXISTS runs (
-  id TEXT PRIMARY KEY,
-  cell_id TEXT NOT NULL UNIQUE REFERENCES cells(id),
-  status TEXT NOT NULL,
-  prompt TEXT NOT NULL,
-  settings TEXT NOT NULL,
-  context_fingerprint TEXT NOT NULL,
-  started_at INTEGER NOT NULL,
-  number INTEGER NOT NULL DEFAULT 0,
-  finished_at INTEGER,
-  context_tokens INTEGER,
-  trace BLOB,
-  result TEXT,
-  error TEXT,
-  added_tables TEXT NOT NULL DEFAULT '[]'
-);
-CREATE TABLE IF NOT EXISTS run_messages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id),
-  body TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS run_displays (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id),
-  after_message_id INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  result_table TEXT,
-  definition TEXT NOT NULL
-);
-"""
-
 DEFAULT_MAX_ROWS = 1000
 
 
@@ -89,16 +43,8 @@ def _now() -> int:
 
 class NotebookStore:
     def __init__(self, path: Path, clock: Callable[[], int] = _now):
-        self.path = Path(path)
         self._now = clock
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as con, con:
-            con.executescript(SCHEMA)
-
-    def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self.path)
-        con.row_factory = sqlite3.Row
-        return con
+        self._connect = AppDatabase(path).connect
 
     def create_notebook(self, title: str | None = None) -> str:
         """`title` defaults to "Notebook N", N being one more than the highest number in use."""
@@ -150,8 +96,6 @@ class NotebookStore:
     def delete_notebook(self, notebook_id: str) -> None:
         """Remove a notebook with its cells, Runs, messages and Displays. (Its tables are the Catalog's: see
         `Notebooks.delete_notebook`.) KeyError if unknown."""
-        for cell in self.cells(notebook_id):
-            self.delete_cell(cell["id"])
         with closing(self._connect()) as con, con:
             if con.execute("DELETE FROM notebooks WHERE id=?", (notebook_id,)).rowcount == 0:
                 raise KeyError(notebook_id)
@@ -213,10 +157,6 @@ class NotebookStore:
             row = con.execute("SELECT notebook_id FROM cells WHERE id=?", (cell_id,)).fetchone()
             if row is None:
                 raise KeyError(cell_id)
-            for (run_id,) in con.execute("SELECT id FROM runs WHERE cell_id=?", (cell_id,)).fetchall():
-                for table in ("run_displays", "run_messages"):
-                    con.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
-            con.execute("DELETE FROM runs WHERE cell_id=?", (cell_id,))
             con.execute("DELETE FROM cells WHERE id=?", (cell_id,))
             self._touch(con, row["notebook_id"])
 
@@ -276,11 +216,7 @@ class NotebookStore:
             number = con.execute(  # the notebook's run counter: the highest number in use, plus one
                 "SELECT COALESCE(MAX(r.number), 0) + 1 FROM runs r JOIN cells c ON c.id = r.cell_id"
                 " WHERE c.notebook_id=?", (notebook_id,)).fetchone()[0]
-            old = con.execute("SELECT id FROM runs WHERE cell_id=?", (cell_id,)).fetchone()
-            if old:
-                for table in ("run_displays", "run_messages"):
-                    con.execute(f"DELETE FROM {table} WHERE run_id=?", (old["id"],))
-                con.execute("DELETE FROM runs WHERE id=?", (old["id"],))
+            con.execute("DELETE FROM runs WHERE cell_id=?", (cell_id,))
             con.execute(
                 "INSERT INTO runs(id, cell_id, status, prompt, settings, context_fingerprint, started_at, number)"
                 " VALUES (?,?,?,?,?,?,?,?)",

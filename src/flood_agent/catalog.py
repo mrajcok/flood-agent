@@ -18,33 +18,9 @@ from types import MappingProxyType
 from typing import Callable, Iterable, Iterator, Literal, Mapping
 
 from flood_agent import lookup_tables, table_names
+from flood_agent.app_database import AppDatabase
 from flood_agent.queries import QueryRunner
 from flood_agent.table_sources import Sources, fold, from_names, sources_json
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS result_tables (
-  name TEXT PRIMARY KEY,
-  cell_id TEXT NOT NULL,
-  run_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  title TEXT NOT NULL DEFAULT '',
-  columns TEXT NOT NULL DEFAULT '[]',
-  request TEXT NOT NULL DEFAULT '',
-  expired INTEGER NOT NULL DEFAULT 0,
-  truncated_to INTEGER,
-  retention_ms INTEGER NOT NULL,
-  sql TEXT NOT NULL,
-  max_rows INTEGER NOT NULL,
-  refreshed_at INTEGER,
-  sources TEXT  -- the Telemetry Database tables its data came from, as a JSON list; NULL: not known (ADR 0008)
-);
-CREATE TABLE IF NOT EXISTS lookup_tables (
-  name TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL,
-  columns TEXT NOT NULL DEFAULT '[]',
-  row_count INTEGER NOT NULL DEFAULT 0
-);
-"""
 
 DAY_MS = 86_400_000
 ORPHAN_AGE = timedelta(hours=1)
@@ -171,6 +147,7 @@ class CatalogView:
         self.results_db = Path(results_db) if results_db is not None else None
         self._now = clock
         self._read_only = _read_only
+        self._connect = AppDatabase(self.path, read_only=_read_only).connect
         self._restricted_columns: dict[str, tuple[str, ...]] = {}  # keyed as table sources name tables
         for table, columns in restricted_columns_by_table.items():
             self._restricted_columns[fold(table)] = self._restricted_columns.get(fold(table), ()) + tuple(columns)
@@ -187,14 +164,6 @@ class CatalogView:
         """`name` in the form tables are kept in (lower case, ADR 0005), for callers outside the Catalog
         that need the name a table is known by. Every Catalog method also takes a name in any case."""
         return canonical(name)
-
-    def _connect(self) -> sqlite3.Connection:
-        if self._read_only:
-            con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=5)
-        else:
-            con = sqlite3.connect(self.path)
-        con.row_factory = sqlite3.Row
-        return con
 
     def _connect_results(self) -> sqlite3.Connection:
         return lookup_tables.connect(self._results_db(), self._read_only)
@@ -366,7 +335,7 @@ class CatalogView:
 
 
 class Catalog(CatalogView):
-    """The writer: the view's reads plus registration and renaming. Creates the registry tables if missing."""
+    """The writer: the view's reads plus registration and renaming."""
 
     def __init__(
         self, app_db: Path, clock: Callable[[], int] = _now, default_retention_ms: int = DAY_MS,
@@ -383,9 +352,6 @@ class Catalog(CatalogView):
         self._on_rename = on_rename
         self._runner = runner
         self._swapping = threading.RLock()  # held while what is under a table's name changes
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as con, con:
-            con.executescript(SCHEMA)
 
     @contextmanager
     def settled(self) -> Iterator[None]:

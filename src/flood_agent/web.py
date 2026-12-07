@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from flood_agent import chart_spec, dev_tools, lookup_tables, sign_in
 from flood_agent.agent import Agent, RefreshFailed, UserSpace
 from flood_agent.ai_cell_context import without_stop_note
-from flood_agent.catalog import TableExpired
+from flood_agent.catalog import UnknownTable
 from flood_agent.cell import (
     AiCell,
     AiDraft,
@@ -113,6 +113,7 @@ class LiveCounter:
     call: int = 0
 
 
+TABLE_GONE = "This result has expired and been deleted. Ask again to regenerate it."
 NOTEBOOK_COUNT_REFRESH = "/api/notebook-displays/{}/refresh"
 
 
@@ -190,10 +191,9 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     app.state.agent = agent
     choices = agent.config.choices
 
-    @app.exception_handler(TableExpired)
-    def expired_handler(request: Request, exc: TableExpired):
-        # Any endpoint reading Result Table rows (rows, PSV, chart rows) gets a clear 410.
-        return JSONResponse({"detail": "This result has expired and been deleted. Ask again to regenerate it."}, 410)
+    @app.exception_handler(UnknownTable)
+    def unknown_table_handler(request: Request, exc: UnknownTable):
+        return JSONResponse({"detail": TABLE_GONE}, 404)
 
     @app.exception_handler(UnknownNotebook)
     def unknown_notebook_handler(request: Request, exc: UnknownNotebook):
@@ -679,11 +679,8 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     @app.get("/api/tables/{name}/display", response_class=HTMLResponse)
     def table_display(space: Space, name: str):
         """A Saved or Result Table as the chat's table Display, for the Tables dialog's viewer.
-        404 for any other table (Telemetry, Lookup, unknown); 410 once it has expired."""
-        try:
-            space.tables[name]
-        except KeyError:
-            raise HTTPException(404, "not a Saved or Result Table")
+        404 for any other name."""
+        space.tables[name]  # UnknownTable if it is not one
         return TEMPLATES.get_template("display_table.html").render(**_table_display_urls(name), result_table=name)
 
     @app.get("/api/tables")
@@ -716,30 +713,25 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                 result_table, page=page, page_size=page_size, sort=sort, descending=dir == "desc"
             )
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
         except InvalidSort:
             raise HTTPException(400, "unknown sort column")
 
     @app.get("/api/results/{result_table}/settings")
     def get_result_table_settings(space: Space, result_table: str):
         """A live Result Table's name, Retention in days and time left in ms (for a Display's name header)."""
-        try:
-            return space.tables[result_table].to_json()
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
+        return space.tables[result_table].to_json()
 
     @app.post("/api/results/{result_table}/refresh")
     def refresh_result_table(space: Space, result_table: str):
         """Refresh a Result or Saved Table: run its stored query again and replace it under the same name.
-        Plain HTTP, never an MCP tool; the LLM is not involved. 404 unknown, 410 expired, 409 already
+        Plain HTTP, never an MCP tool; the LLM is not involved. 404 unknown or expired, 409 already
         refreshing, 422 the query failed (the table is then unchanged). Returns the
         refreshed table's metadata."""
-        try:
-            table = space.refresh_table(result_table)
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
-        info = space.queries.describe(table.name) or {}
-        return {**table.to_json(), **info, "truncated_to": table.truncated_to}
+        done = space.refresh_table(result_table)
+        table = done.table
+        return {**table.to_json(), "columns": table.columns, "row_count": done.row_count,
+                "truncated_to": table.truncated_to}
 
     @app.post("/api/explain")
     def explain(space: Space, sql: str = Form("")):
@@ -771,17 +763,12 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         days = None if retention_days is None else _parse_retention_days(retention_days)
         try:
             return space.tables.update(result_table, name, days).to_json()
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
         except ValueError as e:
             raise HTTPException(422, str(e))
 
     @app.get("/api/results/{result_table}/download-options")
     def download_options(space: Space, result_table: str):
-        try:
-            restriction = space.tables.restriction(space.tables[result_table])
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
+        restriction = space.tables.restriction(space.tables[result_table])
         key = space.public_keys.get()
         return {"restricted": restriction.restricted,
                 "sources": [{"table": table, "restricted_columns": list(columns)}
@@ -796,7 +783,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         try:
             download = space.download(result_table, mode)
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
         except DownloadRefused as e:
             raise HTTPException(403, str(e))
         except NoPublicKey as e:
@@ -817,7 +804,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         try:
             return space.fetch_chart_rows(result_table)
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
 
     sign_in.install(app, sign_in_config, agent.config.clock, TEMPLATES)
     return app

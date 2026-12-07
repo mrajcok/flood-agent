@@ -16,7 +16,7 @@ document.addEventListener("alpine:init", () => {
       this.settingsUrl = this.$el.dataset.settingsUrl;
       try {
         const r = await fetch(this.settingsUrl);
-        if (r.status === 410) return this.expire();
+        if (r.status === 404) return this.expire();
         if (r.ok) this.apply(await r.json());
       } catch (e) { /* no header: the Display itself says what went wrong */ }
     },
@@ -27,9 +27,11 @@ document.addEventListener("alpine:init", () => {
     get asOf() { return this.asOfMs !== null ? FloodFormat.formatAsOf(this.asOfMs) : ""; },
     // Refresh: run the table's stored query again (no LLM) and tell the Display around it to reload its rows.
     async refresh() {
+      const name = this.name;
       const r = await FloodRefresh.run(this, this.settingsUrl.replace(/\/settings$/, "/refresh"));
       if (!r) return;
-      if (r.status === 410) return this.expire();
+      if (r.status === 404 && this.name === name) return this.expire();
+      if (r.status === 404) this.refreshError = "The table was renamed during the refresh. Refresh it again.";
       if (!r.ok) return;
       this.apply(r.body);
       this.$dispatch("table-refreshed");
@@ -74,7 +76,7 @@ document.addEventListener("alpine:init", () => {
       const body = new URLSearchParams({ name: this.draft, retention_days: String(days) });
       try {
         const r = await fetch(this.settingsUrl, { method: "POST", body });
-        if (r.status === 410) return this.expire();
+        if (r.status === 404) return this.expire();
         if (!r.ok) {
           this.saveError = r.status === 422
             ? ((await r.json()).detail || "Enter a valid name and a number of days between 0 and " + this.policy.max_days + ".") : "Could not save.";

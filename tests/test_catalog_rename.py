@@ -39,7 +39,7 @@ def make(tmp_path, runner, telemetry=FLOWS):
                       runner=runner)
     cid = "cell-1"
     with closing(sqlite3.connect(results_db)) as con, con:
-        con.execute(f'CREATE TABLE "{RT}" (n INTEGER)')
+        con.execute(f'CREATE TABLE "{RT}" AS SELECT 1 AS n')
     register_table(catalog, RT, cid, 1)
     return catalog, cid, results_db
 
@@ -120,17 +120,26 @@ def test_a_taken_name_is_refused(tmp_path, query_runner):
     assert catalog[RT].name == RT
 
 
-def test_a_name_held_by_a_dropped_table_is_reported_as_taken(tmp_path, query_runner):
+@pytest.mark.parametrize("gone", ["deleted", "expired", "swept"])
+def test_the_name_of_a_table_that_is_gone_can_be_reused(tmp_path, query_runner, gone):
     catalog, cid, results_db = make(tmp_path, query_runner())
     add_second(catalog, cid, results_db)
-    catalog.update(RT2, "gone")
-    with closing(sqlite3.connect(catalog.path)) as con, con:  # dropped: still registered, no physical table
-        con.execute("UPDATE result_tables SET expired=1 WHERE name='gone'")
-    with closing(sqlite3.connect(results_db)) as con, con:
-        con.execute('DROP TABLE "gone"')
-    with pytest.raises(ValueError, match="already"):
-        catalog.update(RT, "gone")
-    assert catalog[RT].name == RT and RT in physical(results_db)
+    old = catalog.update(RT2, "mine", retention_days=0.5)
+    if gone == "deleted":
+        catalog.delete("mine")
+    else:
+        catalog._now.now += DAY // 2
+    if gone == "swept":
+        catalog.sweep()
+
+    catalog.check_new_name("Mine")
+    new = catalog.update(RT, "Mine")
+
+    assert catalog["mine"] == new and new.id != old.id
+    assert catalog.live_names([old.id, new.id]) == {new.id: "mine"}
+    assert physical(results_db) == {"mine"}
+    with closing(sqlite3.connect(results_db)) as con:
+        assert con.execute("SELECT n FROM mine").fetchall() == [(1,)]
 
 
 def test_when_the_registry_update_fails_the_physical_rename_is_undone(tmp_path, query_runner):

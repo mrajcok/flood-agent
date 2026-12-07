@@ -78,7 +78,7 @@
            const r = await fetch('/api/tables/' + encodeURIComponent(name) + '/display');
            const html = r.ok ? await r.text() : '';
            if (request !== this.viewerRequest || this.viewing === null) return;
-           if (r.status === 410) this.viewerError = name + ' has expired and been deleted.';
+           if (r.status === 404) this.viewerError = name + ' has expired and been deleted.';
            else if (!r.ok) throw new Error(r.status);
            else this.showInViewer(html);
          } catch (e) { if (request === this.viewerRequest) this.viewerError = 'Could not load ' + name + '. Try again.'; }

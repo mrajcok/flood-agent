@@ -57,7 +57,7 @@ def test_result_tables_past_their_retention_are_left_out(build_agent, web_client
     a_table, b_table = table_of(client, a), table_of(client, b)
     clock.ms += DAY // 2 + 1000  # A's table is past its Retention, not yet swept; B's is still live
     assert client.get("/api/tables").json()["result"] == [b_table]
-    assert client.get(f"/api/results/{a_table}/rows").status_code == 410
+    assert client.get(f"/api/results/{a_table}/rows").status_code == 404
 
 
 def app_db_counts(path):
@@ -92,7 +92,7 @@ def test_deleting_saved_and_result_tables_leaves_their_displays_showing_expired(
     assert listed["saved"] == [] and listed["result"] == []
     for name, cid in ((a_table, a), ("ddos_victims", b)):
         gone = client.get(f"/api/results/{name}/rows")
-        assert gone.status_code == 410 and "expired" in gone.json()["detail"].lower()
+        assert gone.status_code == 404 and "expired" in gone.json()["detail"].lower()
         assert "data-rows-url" not in client.get(f"/n/{cid}").text
 
 

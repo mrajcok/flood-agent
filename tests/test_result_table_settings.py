@@ -50,12 +50,6 @@ def test_blank_name_and_bad_retention_are_rejected(build_agent, web_client):
     assert client.get(f"/api/results/{name}/rows").json()["retention_days"] == 1
 
 
-def test_settings_on_expired_table_is_410(build_agent, web_client):
-    client, clock, name = shown_table(build_agent, web_client)
-    clock.ms += DAY + 1
-    assert client.post(f"/api/results/{name}/settings", data={"name": "x"}).status_code == 410
-
-
 def test_retention_change_moves_expiry_relative_to_creation(build_agent, web_client):
     client, clock, name = shown_table(build_agent, web_client)
     clock.ms += DAY // 2
@@ -65,7 +59,7 @@ def test_retention_change_moves_expiry_relative_to_creation(build_agent, web_cli
     clock.ms += DAY // 2 - 1  # 1ms before day 3
     assert client.get(f"/api/results/{name}/rows").status_code == 200
     clock.ms += 2
-    assert client.get(f"/api/results/{name}/rows").status_code == 410
+    assert client.get(f"/api/results/{name}/rows").status_code == 404
 
 
 def test_settings_give_the_time_left_before_the_table_expires(build_agent, web_client):
@@ -82,8 +76,6 @@ def test_settings_give_the_time_left_before_the_table_expires(build_agent, web_c
     assert client.get("/api/results/kept/rows").json()["expires_in_ms"] == 30 * DAY - DAY // 4
 
 
-def test_settings_of_an_unknown_or_expired_table_are_not_found_or_gone(build_agent, web_client):
-    client, clock, name = shown_table(build_agent, web_client)
+def test_settings_of_an_unknown_table_are_not_found(build_agent, web_client):
+    client, _, _ = shown_table(build_agent, web_client)
     assert client.get("/api/results/r_nope/settings").status_code == 404
-    clock.ms += DAY + 1
-    assert client.get(f"/api/results/{name}/settings").status_code == 410

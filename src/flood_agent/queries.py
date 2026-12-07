@@ -57,7 +57,7 @@ def _timestamp() -> str:
 
 
 Held = Callable[[str], bool]
-"""Whether the table registry holds a name, for a table that is live or expired."""
+"""Whether the table registry holds a name for a Result Table or Saved Table."""
 
 
 def _free_name(con: sqlite3.Connection, held: Held) -> str:

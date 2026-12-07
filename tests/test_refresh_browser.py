@@ -51,6 +51,22 @@ def test_refresh_updates_the_table_in_place_and_moves_its_as_of_time(build_agent
     expect(line.get_by_role("button", name="Refresh")).to_be_enabled()
 
 
+def test_refreshing_a_table_deleted_elsewhere_shows_it_as_expired(build_agent, live_page, monkeypatch):
+    agent, _, page, table = ask_for_recent_table(build_agent, live_page, monkeypatch)
+    expect(page.locator(".display tbody tr")).to_have_count(2)
+    agent.tables.delete(table)
+    page.locator(".display .table-name").get_by_role("button", name="Refresh").click()
+    expect(page.locator(".display").get_by_text("expired", exact=True)).to_be_visible()
+
+
+def test_paging_through_a_table_deleted_elsewhere_shows_it_as_expired(build_agent, live_page, monkeypatch):
+    agent, _, page, table = ask_for_recent_table(build_agent, live_page, monkeypatch)
+    expect(page.locator(".display tbody tr")).to_have_count(2)
+    agent.tables.delete(table)
+    page.locator(".display th").first.click()
+    expect(page.locator(".display").get_by_text("expired", exact=True)).to_be_visible()
+
+
 def test_the_control_is_disabled_while_a_refresh_runs(build_agent, live_page, monkeypatch):
     agent, _, page, _ = ask_for_recent_table(build_agent, live_page, monkeypatch)
     started, release, real = threading.Event(), threading.Event(), agent.queries.run

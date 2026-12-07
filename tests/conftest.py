@@ -26,7 +26,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from flood_agent.agent import Agent, AgentConfig, UserSpace, build_parts
-from flood_agent.catalog import Catalog, CellRun, Table
+from flood_agent.catalog import Catalog, CellRun
 from flood_agent.cell import AiDraft, AiRunSettings, MarkdownDraft, SqlDraft, SqlRunSettings
 from flood_agent.cell_kinds import AI, MARKDOWN
 from flood_agent.cell_kinds import SQL as SQL_KIND
@@ -41,7 +41,7 @@ from flood_agent.notebook_store import DEFAULT_MAX_ROWS, NotebookStore
 from flood_agent.queries import QueryRunner
 from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.sign_in import SignInConfig
-from flood_agent.table_replacement import TableReplacement
+from flood_agent.table_replacement import Replaced, TableReplacement
 from flood_agent.table_sources import Recorded
 from flood_agent.tool_outcome import Outcome, ResultTableMade
 from flood_agent.users import UserDatabases, parse_users, user_databases
@@ -469,7 +469,7 @@ class AgentForTest(Agent):
     def fetch_chart_rows(self, result_table: str) -> list[dict]:
         return self.user.fetch_chart_rows(result_table)
 
-    def refresh_table(self, name: str) -> Table:
+    def refresh_table(self, name: str) -> Replaced:
         return self.user.refresh_table(name)
 
     def refresh_count(self, display_id: int) -> dict:

@@ -521,7 +521,7 @@ def test_a_run_transcript_is_the_latest_runs_messages_and_displays(notebook_part
     assert [i["result_table"] for i in transcript[1:]] == ["rt_a", "rt_b"]
 
 
-def test_displays_follow_a_rename_with_no_cell_stale_and_expire_when_the_table_is_deleted(notebook_parts):
+def test_displays_follow_a_rename_with_no_cell_stale_and_expire_when_the_table_is_deleted_even_if_its_name_is_reused(notebook_parts):
     parts = notebook_parts()
     nbs = parts.notebooks
     nb = nbs.create_notebook()
@@ -543,6 +543,9 @@ def test_displays_follow_a_rename_with_no_cell_stale_and_expire_when_the_table_i
     assert shown() == [["top_ports", "rt_b"], ["top_ports", "rt_b"]]
     assert below not in nbs.stale_ids(nb)
     parts.tables.delete("top_ports")
+    assert shown() == [[None, "rt_b"], [None, "rt_b"]]
+    result_table(parts, CellRun("another-cell", "its-run"), "rt_c")
+    parts.tables.update("rt_c", new_name="top_ports")
     assert shown() == [[None, "rt_b"], [None, "rt_b"]]
 
 

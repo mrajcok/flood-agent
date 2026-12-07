@@ -14,7 +14,7 @@
                  this.downloadError = false;
                  try {
                    const r = await fetch(this.urls.options);
-                   if (r.status === 410) { this.expired = true; this.loaded = false; return; }
+                   if (r.status === 404) { this.expired = true; this.loaded = false; return; }
                    if (!r.ok) throw new Error(r.status);
                    this.options = await r.json();
                  } catch (e) { this.downloadError = true; return; }
@@ -27,7 +27,7 @@
                    const q = new URLSearchParams({ page: this.page, page_size: this.pageSize });
                    if (this.sort) { q.set('sort', this.sort); q.set('dir', this.dir); }
                    const r = await fetch(this.urls.rows + '?' + q);
-                   if (r.status === 410) { this.expired = true; this.loaded = false; return; }
+                   if (r.status === 404) { this.expired = true; this.loaded = false; return; }
                    if (!r.ok) throw new Error(r.status);
                    const d = await r.json();
                    this.columns = d.columns; this.rows = d.rows; this.formats = d.formats;

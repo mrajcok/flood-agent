@@ -12,7 +12,7 @@ from mcp import StdioServerParameters
 
 from flood_agent import downloads
 from flood_agent.ai_cell_run import AiCellRuns, ClientFactory, ConnectionProvider
-from flood_agent.catalog import Catalog, Table
+from flood_agent.catalog import Catalog
 from flood_agent.mcp_connection import McpConnection, Transport, stdio_transport
 from flood_agent.mcp_server import ServerSettings
 from flood_agent.model_choices import ModelChoices
@@ -23,7 +23,7 @@ from flood_agent.queries import QueryRunner
 from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.semantic_layer_scope import SemanticLayerScope
 from flood_agent.sql_cell_run import SqlCellRuns
-from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, TableReplacement
+from flood_agent.table_replacement import RefreshInProgress, Replaced, ReplacementFailed, TableReplacement
 from flood_agent.tool_outcome import Counted, Failed, Stopped
 from flood_agent.users import UserDatabases, user_databases
 
@@ -133,17 +133,17 @@ class UserSpace:
         data.update(table.to_json())
         return data
 
-    def refresh_table(self, name: str) -> Table:
+    def refresh_table(self, name: str) -> Replaced:
         """Refresh a live Result or Saved Table: run its stored query again, without the LLM, and replace
         it under the same name (ADR 0006), through table replacement: any failure leaves the table, its rows and
         its catalog row as they were.
 
-        KeyError if unknown, `TableExpired` if no longer live,
+        `UnknownTable` if it is not live or is deleted or renamed meanwhile,
         `RefreshInProgress` if it is already being refreshed, `RefreshFailed` (with a plain message) if the
         query is rejected or fails. A plain call, not an MCP tool: no rows reach the LLM (ADR 0001)."""
         table = self.tables[name]
         try:
-            return self.replacement.replace(table.name, table.sql, table.max_rows).table
+            return self.replacement.replace(table, table.sql, table.max_rows)
         except ReplacementFailed as e:
             raise RefreshFailed(self._refresh_error(table.name, e.outcome)) from e
 
@@ -190,7 +190,7 @@ class UserSpace:
     def download(self, result_table: str, mode: downloads.Mode) -> downloads.Download:
         """Internal data path for downloading a whole Result or Saved Table as PSV. Not an LLM tool.
 
-        An encrypted one is for this User's Public Key. KeyError if unknown, `TableExpired` if no longer live,
+        An encrypted one is for this User's Public Key. `UnknownTable` if it is not live,
         `downloads.DownloadRefused` if the table may not be had in `mode`, `downloads.NoPublicKey` if there is no key
         to encrypt for."""
         key = self.public_keys.get() if mode == "encrypted" else None

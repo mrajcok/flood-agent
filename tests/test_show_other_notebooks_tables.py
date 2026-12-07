@@ -43,7 +43,7 @@ def test_when_a_is_deleted_with_its_tables_bs_display_shows_expired(build_agent,
     client.post(f"/n/{a}/delete", data={"tables": "delete_rt"})
 
     gone = client.get(f"/api/results/{table}/rows")
-    assert gone.status_code == 410 and "expired" in gone.json()["detail"].lower()
+    assert gone.status_code == 404 and "expired" in gone.json()["detail"].lower()
     page = main_pane(client.get(f"/n/{b}").text)
     assert "expired" in page.lower() and "data-rows-url" not in page
 

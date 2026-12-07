@@ -9,7 +9,7 @@ from conftest import (
     register_table,
 )
 
-from flood_agent.catalog import Catalog, CatalogView, CellRun, NameHeld, TableExpired
+from flood_agent.catalog import Catalog, CatalogView, CellRun, NameHeld
 
 HOUR = 3_600_000
 DAY = 24 * HOUR
@@ -76,15 +76,11 @@ def test_table_is_live_until_the_exact_expiry_instant_with_no_sweep(world, clock
 
     clock.now = start + HOUR
     assert "rt_a" not in catalog
-    with pytest.raises(TableExpired):
+    with pytest.raises(KeyError):
         catalog["rt_a"]
     assert catalog.live_names([table_id]) == {}
     assert catalog.tables_of_cell(cid) == []
     assert catalog.names() == []
-
-
-def test_table_expired_is_not_a_key_error():
-    assert not issubclass(TableExpired, KeyError)
 
 
 def test_retention_is_fixed_at_registration(tmp_path, clock, query_runner):
@@ -183,7 +179,7 @@ def _swept_world(tmp_path, clock, runner, *physical):
     return catalog, "cell-1", results
 
 
-def test_sweep_drops_an_expired_table_and_keeps_it_registered_as_dropped(tmp_path, clock, query_runner):
+def test_sweep_removes_an_expired_table(tmp_path, clock, query_runner):
     catalog, cid, results = _swept_world(tmp_path, clock, query_runner(), "rt_a", "rt_b")
     register_table(catalog, "rt_a", cid, 1)
     clock.now += HOUR - 1
@@ -193,9 +189,7 @@ def test_sweep_drops_an_expired_table_and_keeps_it_registered_as_dropped(tmp_pat
     catalog.sweep()
 
     assert _physical(results) == {"rt_b"}
-    with pytest.raises(TableExpired):
-        catalog["rt_a"]  # still registered, now dropped
-    assert "rt_b" in catalog
+    assert not catalog.holds("rt_a") and "rt_b" in catalog
 
 
 def test_sweep_drops_only_old_unregistered_rt_tables(tmp_path, clock, query_runner):
@@ -273,16 +267,16 @@ def test_listing_gives_every_kind_with_retention_and_time_left(full, clock):
         "expires_in_ms": {"kept": HOUR * 3 // 4, "rt_20260101_000000": HOUR * 3 // 4}}
 
 
-def test_delete_drops_the_table_but_keeps_it_registered_as_expired(full):
+def test_a_deleted_table_is_unknown(full):
     catalog, cid, results_db = full
     _make_tables(results_db, "kept")
     register_table(catalog, "kept", cid, 1)
     catalog.delete("kept")
     assert not _exists(results_db, "kept")
-    with pytest.raises(TableExpired):
+    with pytest.raises(KeyError):
         catalog["kept"]
     with pytest.raises(KeyError):
-        catalog.delete("kept")  # no longer a live table
+        catalog.delete("kept")
 
 
 def test_delete_of_a_lookup_table_unregisters_it_and_a_telemetry_table_is_refused(full):

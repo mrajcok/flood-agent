@@ -10,7 +10,7 @@ from conftest import DAY, Clock, ScriptedLLM, table_made
 
 from flood_agent.catalog import CellRun, UnknownTable
 from flood_agent.queries import QueryFailed
-from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
+from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun
 from flood_agent.tool_outcome import Failed, Stopped
 
 HOUR = 3_600_000
@@ -20,18 +20,17 @@ OWNER = CellRun("cell-1", "run-1")
 
 
 @pytest.fixture
-def setup(build_agent, query_runner):
+def setup(build_agent):
     """An Agent (not started) with a clock, and a table of FIRST's rows capped at 2."""
     clock = Clock()
     agent = build_agent(ScriptedLLM(), clock=clock, result_ttl_ms=DAY)
-    agent.replacement = TableReplacement(agent.tables, query_runner(agent.tables.readable))
     return agent, clock, make_table(agent, FIRST, 2)
 
 
 def make_table(agent, sql, max_rows):
     result = table_made(agent.replacement.runner.run(sql, max_rows, "First"))
     agent.tables.register_for(OWNER, result.result_table, "First", result.columns,
-                              truncated=result.truncated_to is not None, sql=sql, max_rows=max_rows)
+                              truncated=result.truncated, sql=sql, max_rows=max_rows)
     return result.result_table
 
 
@@ -149,6 +148,20 @@ def test_a_table_that_takes_the_name_of_one_deleted_during_the_query_keeps_its_r
 
     assert stored_rows(agent, "kept") == rows and tables_in_results_db(agent) == ["kept"]
     assert described(agent.tables["kept"]) == described(replace(other, name="kept", kind="saved"))
+
+
+@pytest.mark.parametrize("first_write", [lambda runner, name: runner.drop(name),
+                                         lambda runner, name: runner.rename(name, "kept")],
+                         ids=["deletion", "rename"])
+def test_a_table_whose_rows_a_crash_left_missing_gets_the_new_ones(setup, first_write):
+    agent, _, name = setup
+    table = agent.tables[name]
+    first_write(agent.replacement.runner, name)  # the app was killed before the Catalog's own write
+
+    done = agent.replacement.replace(table, WIDER, 5)
+
+    assert (done.table.id, done.table.name, done.row_count) == (table.id, name, 3)
+    assert len(stored_rows(agent, name)) == 3
 
 
 def test_a_failed_swap_restores_the_catalog_and_keeps_the_old_rows(setup, monkeypatch):

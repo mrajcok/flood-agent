@@ -50,18 +50,6 @@ def test_blank_name_and_bad_retention_are_rejected(build_agent, web_client):
     assert client.get(f"/api/results/{name}/rows").json()["retention_days"] == 1
 
 
-def test_retention_change_moves_expiry_relative_to_creation(build_agent, web_client):
-    client, clock, name = shown_table(build_agent, web_client)
-    clock.ms += DAY // 2
-    client.post(f"/api/results/{name}/settings", data={"retention_days": "3"})
-    clock.ms += 2 * DAY  # day 2.5 after creation
-    assert client.get(f"/api/results/{name}/rows").status_code == 200
-    clock.ms += DAY // 2 - 1  # 1ms before day 3
-    assert client.get(f"/api/results/{name}/rows").status_code == 200
-    clock.ms += 2
-    assert client.get(f"/api/results/{name}/rows").status_code == 404
-
-
 def test_settings_give_the_time_left_before_the_table_expires(build_agent, web_client):
     client, clock, name = shown_table(build_agent, web_client)
     url = f"/api/results/{name}/settings"

@@ -15,7 +15,7 @@ from flood_agent.ai_cell_context import SHOW_CELL_LABEL, SQL_CELL_LABEL, STOPPED
 from flood_agent.catalog import Catalog, CellRun, Table, UnknownTable
 from flood_agent.cell import SqlCell
 from flood_agent.events import CountEvent, DisplayEvent, Event, TurnEnd, TurnError
-from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SqlRunOutput
+from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SavedDisplay, SqlRunOutput
 from flood_agent.queries import QueryRunner
 from flood_agent.show_commands import ShowFailed, run_show
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
@@ -31,7 +31,7 @@ CRASHED = "The query could not be run."
 # What the blocking part of a Run ended with. Each knows the Run's status, how it is saved with the Run, how it
 # reads to the AI Cells below, and what it shows: the Displays saved with the Run and the events streamed before the end.
 
-_Shown = tuple[list[tuple], list[Event]]
+_Shown = tuple[list[SavedDisplay],list[Event]]
 
 
 @dataclass
@@ -70,8 +70,8 @@ class _Count:
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
         computed, title = clock(), queries.shorten_sql(sql)
-        display = (COUNT_KIND, None, {"title": title, "value": self.value, "sql": sql, "computed_at_ms": computed})
-        return [display], [CountEvent(title, self.value, sql, computed)]
+        definition = {"title": title, "value": self.value, "sql": sql, "computed_at_ms": computed}
+        return [SavedDisplay(COUNT_KIND, None, definition)],[CountEvent(title, self.value, sql, computed)]
 
 
 @dataclass
@@ -89,7 +89,7 @@ class _TableMade:
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
         name, names = self.made.result_table, [c["name"] for c in self.made.columns]
-        return [("table", self.table_id, {"columns": names})], [DisplayEvent("table", name, names)]
+        return [SavedDisplay("table", self.table_id, {"columns": names})], [DisplayEvent("table", name, names)]
 
 
 def _refused(text: str) -> "_Failed":
@@ -247,7 +247,7 @@ class SqlCellRuns:
         try:
             table_id = self.tables.register_for(
                 owner, name, title, result.columns, sql=sql, max_rows=max_rows,
-                truncated=result.truncated_to is not None, sources=result.sources)
+                truncated=result.truncated, sources=result.sources)
         except BaseException:
             self.runner.drop(name)
             raise

@@ -42,7 +42,7 @@ def _swap_table(results_db: Path, temp: str, name: str) -> None:
     try:
         con.execute("BEGIN IMMEDIATE")
         try:
-            con.execute(f"DROP TABLE {table_names.quote(name)}")
+            con.execute(f"DROP TABLE IF EXISTS {table_names.quote(name)}")
             con.execute(f"ALTER TABLE {table_names.quote(temp)} RENAME TO {table_names.quote(name)}")
         except BaseException:
             con.execute("ROLLBACK")
@@ -895,8 +895,9 @@ class QueryRunner:
             _drop_table(self._results_db, name)
 
     def swap(self, temp: str, name: str) -> None:
-        """Replace table `name` with `temp` (which takes the name) in one transaction, so a reader sees the
-        old rows or the new, never a missing or half-written table. On error nothing changes."""
+        """Replace table `name`, if it is there (a crash may have left it missing: ADR 0008), with `temp` (which takes
+        the name) in one transaction, so a reader sees the old rows or the new, never a half-written table. On error
+        nothing changes."""
         with _database_errors():
             _swap_table(self._results_db, temp, name)
 

@@ -289,20 +289,13 @@ class CatalogView:
                 "SELECT * FROM result_tables WHERE cell_id=? AND run_id=? ORDER BY created_at, name", (cell_id, run_id))
             return [self._table(r) for r in rows if self._is_live(r, now)]
 
-    def tables_of_cell(self, cell_id: str) -> list[Table]:
-        """The live Result and Saved Tables any Run of a Cell made, oldest first."""
-        now = self._now()
-        with closing(self._connect()) as con:
-            rows = con.execute("SELECT * FROM result_tables WHERE cell_id=? ORDER BY created_at, name", (cell_id,))
-            return [self._table(r) for r in rows if self._is_live(r, now)]
-
-    def earlier_tables_of_cell(self, cell_id: str, current_run_id: str | None) -> list[Table]:
-        """The live Result and Saved Tables a Cell's earlier Runs made (all but `current_run_id`'s), oldest first."""
+    def tables_of_cell(self, cell_id: str, *, except_run: str | None = None) -> list[Table]:
+        """The live Result and Saved Tables any Run of a Cell made (but the Run `except_run`), oldest first."""
         now = self._now()
         with closing(self._connect()) as con:
             rows = con.execute(
                 "SELECT * FROM result_tables WHERE cell_id=? AND run_id IS NOT ? ORDER BY created_at, name",
-                (cell_id, current_run_id))
+                (cell_id, except_run))
             return [self._table(r) for r in rows if self._is_live(r, now)]
 
     def names(self) -> list[str]:
@@ -420,19 +413,11 @@ class Catalog(CatalogView):
         with closing(self._connect()) as con, con:
             con.executemany("DELETE FROM result_tables WHERE id=?", [(table_id,) for table_id, _ in tables])
 
-    def drop_earlier_of_cell(self, cell_id: str, current_run_id: str | None) -> list[str]:
-        """Drop the Result Tables a Cell's earlier Runs made that are still named `rt_*`, never a Saved Table
-        nor the current Run's tables. Returns the names dropped."""
+    def drop_of_cell(self, cell_id: str, *, except_run: str | None = None) -> list[str]:
+        """Drop the Result Tables any Run of a Cell made (but the Run `except_run`), never a Saved Table. Returns the
+        names dropped."""
         with self.settled():
-            tables = [t for t in self.earlier_tables_of_cell(cell_id, current_run_id) if t.kind == "result"]
-            self._remove([(t.id, t.name) for t in tables])
-        return [t.name for t in tables]
-
-    def drop_of_cell(self, cell_id: str) -> list[str]:
-        """Drop the Result Tables any Run of a Cell made that are still named `rt_*` (its current Run's and
-        earlier ones'), never a Saved Table. Returns the names dropped."""
-        with self.settled():
-            tables = [t for t in self.tables_of_cell(cell_id) if t.kind == "result"]
+            tables = [t for t in self.tables_of_cell(cell_id, except_run=except_run) if t.kind == "result"]
             self._remove([(t.id, t.name) for t in tables])
         return [t.name for t in tables]
 

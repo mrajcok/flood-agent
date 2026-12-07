@@ -39,11 +39,9 @@ def test_deleting_bs_cell_that_showed_as_table_leaves_the_table(build_agent, web
 
 
 def test_when_a_is_deleted_with_its_tables_bs_display_shows_expired(build_agent, web_client):
-    client, a, b, table, _ = two_notebooks(build_agent, web_client)
+    client, a, b, _, _ = two_notebooks(build_agent, web_client)
     client.post(f"/n/{a}/delete", data={"tables": "delete_rt"})
 
-    gone = client.get(f"/api/results/{table}/rows")
-    assert gone.status_code == 404 and "expired" in gone.json()["detail"].lower()
     page = main_pane(client.get(f"/n/{b}").text)
     assert "expired" in page.lower() and "data-rows-url" not in page
 

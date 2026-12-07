@@ -351,7 +351,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if not view["running"]:
             view["earlier_tables"] = [
                 {"name": t.name, "settings_url": _table_display_urls(t.name)["settings_url"]}
-                for t in space.tables.earlier_tables_of_cell(cell.id, run["id"])]
+                for t in space.tables.tables_of_cell(cell.id, except_run=run["id"])]
         trace = run["trace"]
         view["footer"] = {
             "started_at_ms": run["started_at"], "ran_utc": time.strftime("%H:%M UTC", time.gmtime(run["started_at"] / 1000)),

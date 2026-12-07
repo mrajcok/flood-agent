@@ -303,19 +303,44 @@ async def test_a_re_run_never_overwrites_a_saved_table_it_makes_a_new_one(build_
     assert new.name != "my_ports" and new.kind == "result" and new.sql == "SELECT sip FROM flows"
 
 
-async def test_a_re_run_after_a_run_that_made_no_table_creates_a_new_table(build_agent):
+@pytest.mark.parametrize("sql, command, status", [
+    pytest.param("SELECT nosuchcolumn FROM flows", "", "failed", id="failed"),
+    pytest.param(SLOW, "", "stopped", id="stopped"),
+    pytest.param("SELECT COUNT(*) FROM flows", "", "ok", id="count"),
+    pytest.param("", "SHOW TABLES", "ok", id="show"),
+])
+async def test_a_re_run_after_a_run_that_made_no_table_replaces_the_cells_table(build_agent, sql, command, status):
+    agent = build_agent(ScriptedLLM(), query_timeout_s=60)
+    nb = agent.notebooks.create_notebook()
+    cell = add_sql_cell(agent, nb, sql="SELECT dport FROM flows", max_rows=2)
+    query = agent.notebooks.cell(nb, cell).draft
+    await run(agent, nb, cell)
+    old = table_of(agent, nb, 0)
+    agent.notebooks.save_draft(nb, cell, replace(query, sql=sql, settings=SqlRunSettings(2, command)))
+    task = asyncio.create_task(run(agent, nb, cell))
+    if status == "stopped":
+        await until_running(agent, nb, 0)
+        agent.notebooks.stop_cell(nb, cell)
+    await asyncio.wait_for(task, 10)
+    between = run_of(agent, nb, 0)
+    assert between["status"] == status and agent.tables.tables_of_run(cell, between["id"]) == []
+
+    agent.notebooks.save_draft(nb, cell, replace(query, sql="SELECT sip FROM flows"))
+    await run(agent, nb, cell)
+
+    new = table_of(agent, nb, 0)
+    assert new.name == old.name and new.sql == "SELECT sip FROM flows" and agent.tables.names() == [old.name]
+
+
+async def test_a_copied_cell_makes_its_own_table(build_agent):
     agent = build_agent(ScriptedLLM())
     nb = agent.notebooks.create_notebook()
     cell = add_sql_cell(agent, nb, sql="SELECT dport FROM flows", max_rows=2)
     await run(agent, nb, cell)
-    old = table_of(agent, nb, 0)
-    agent.notebooks.save_draft(nb, cell, replace(agent.notebooks.cell(nb, cell).draft, sql="SELECT nosuchcolumn FROM flows"))
-    await run(agent, nb, cell)  # failed: the latest Run made no table
-    agent.notebooks.save_draft(nb, cell, replace(agent.notebooks.cell(nb, cell).draft, sql="SELECT sip FROM flows"))
-    await run(agent, nb, cell)
+    original = table_of(agent, nb, 0)
+    await run(agent, nb, agent.notebooks.copy_cell(nb, cell))
 
-    new = table_of(agent, nb, 0)
-    assert new.name != old.name and agent.tables[old.name].sql == "SELECT dport FROM flows"
+    assert table_of(agent, nb, 0).name == original.name and table_of(agent, nb, 1).name != original.name
 
 
 async def test_the_context_roles_when_notes_and_sql_and_show_cells_precede_an_ai_prompt(make_agent):

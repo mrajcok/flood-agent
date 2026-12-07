@@ -299,7 +299,7 @@ class Notebooks:
         cell = self._idle_cell(notebook_id, cell_id)
         if cell["run"] is None:
             return []
-        return self._tables.drop_earlier_of_cell(cell_id, cell["run"]["id"])
+        return self._tables.drop_of_cell(cell_id, except_run=cell["run"]["id"])
 
     def _copyable_run(self, notebook_id: str, cell_id: str) -> tuple[str, list[dict]]:
         """An AI Cell's latest answer as a Markdown Cell would hold it: the text and the embedded Displays (a

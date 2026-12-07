@@ -32,7 +32,7 @@ from flood_agent.events import (
 from flood_agent.llm import LLMClient, LLMError, ModelSpec, TextChunk, ToolCallChunk, UsageChunk
 from flood_agent.mcp_connection import McpConnection
 from flood_agent.mcp_protocol import QUERY_TOOLS
-from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
+from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SavedDisplay, StepItem
 from flood_agent.semantic_layer import SemanticLayer
 from flood_agent.semantic_layer_scope import RunScope, SemanticLayerScope
 from flood_agent.tool_outcome import (
@@ -359,7 +359,7 @@ class AiCellRuns:
             # The assistant message and every tool result are saved together after all of the
             # step's calls have been answered, so a failure partway never leaves history with
             # an unanswered tool_call.
-            items: list[tuple[dict, list[tuple]]] = [(assistant, [])]
+            items: list[StepItem] = [(assistant, [])]
             # What the step shows, in call order, sent once the step is saved (a Count Display needs its id):
             # each with the index in items of the message its Display is saved after.
             step_displays: list[tuple[DisplayMade | CountEvent, int]] = []
@@ -376,8 +376,9 @@ class AiCellRuns:
                     step_displays.append((outcome, len(items)))
                 count = self._count_display(c.name, outcome, args)
                 if count:
-                    displays.append((COUNT_KIND, None, {"title": count.title, "value": count.value, "sql": count.sql,
-                                                     "computed_at_ms": count.computed_at_ms}))
+                    displays.append(SavedDisplay(COUNT_KIND, None, {
+                        "title": count.title, "value": count.value, "sql": count.sql,
+                        "computed_at_ms": count.computed_at_ms}))
                     step_displays.append((count, len(items)))
                 items.append(({"role": "tool", "tool_call_id": c.id, "content": content}, displays))
             added = active.scope.step_tables  # what add_to_scope added in this step: it counts once the step is saved
@@ -404,7 +405,7 @@ class AiCellRuns:
             await self._end_with_notice(history, active, STEP_LIMIT_MESSAGE)
 
     def _save_step(
-        self, run: CellRun, items: list[tuple[dict, list[tuple]]], added: tuple[str, ...],
+        self, run: CellRun, items: list[StepItem], added: tuple[str, ...],
     ) -> tuple[list[int], list[list[int]]]:
         """Save one LLM step (`NotebookStore.add_step`). The tables it `added` to the scope are also ticked, in the
         settings the Run recorded and in its Cell's Draft, so the Draft still matches the Run."""
@@ -509,18 +510,17 @@ class AiCellRuns:
         self.tables.register_for(
             active.cell_run, made.result_table, title if isinstance(title, str) else "",
             made.columns, sql=args["sql"], max_rows=active.max_rows,
-            truncated=made.truncated_to is not None, sources=made.sources,
+            truncated=made.truncated, sources=made.sources,
         )
 
-    def _saved_display(self, made: DisplayMade, trace: TraceBuilder) -> tuple[str, int, dict]:
-        """The Display a tool call made, as it is saved with the tool message (see `StepItem`)."""
+    def _saved_display(self, made: DisplayMade, trace: TraceBuilder) -> SavedDisplay:
         display = made.display
         if display["kind"] != "chart":
-            return display["kind"], made.table_id, {"columns": display["columns"]}
+            return SavedDisplay(display["kind"], made.table_id, {"columns": display["columns"]})
         table, source = display["result_table"], display["spec"]
         stored = chart_spec.to_stored(source, table)
         trace.add("chart_spec", result_table=table, source_spec=source, spec=chart_spec.to_shown(stored, table))
-        return "chart", made.table_id, {"spec": stored}
+        return SavedDisplay("chart", made.table_id, {"spec": stored})
 
     def _display_event(self, made: DisplayMade) -> DisplayEvent | None:
         """The event that shows a saved Display under its table's current name; None if the table is not live."""

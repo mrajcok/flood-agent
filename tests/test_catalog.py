@@ -96,15 +96,6 @@ def test_retention_is_fixed_at_registration(tmp_path, clock, query_runner):
     assert changed["rt_b"].retention_ms == DAY
 
 
-def test_live_names_gives_only_the_live_tables(world, clock):
-    catalog, cid = world
-    old = register_table(catalog, "rt_old", cid, 1)
-    clock.now += HOUR
-    new = register_table(catalog, "rt_new", cid, 2)
-
-    assert catalog.live_names([old, new, new + 1]) == {new: "rt_new"}
-
-
 def test_a_cells_tables_are_its_own_live_ones_in_creation_order(world, clock, tmp_path):
     catalog, cid = world
     other = "cell-2"
@@ -298,17 +289,17 @@ def test_a_runs_tables_are_split_into_result_and_saved_and_a_cells_cover_every_r
     by_run = [catalog.tables_of_run(cid, f"run-{n}") for n in (1, 2)]
     assert [[(t.kind) for t in tables] for tables in by_run] == [["result"], ["saved", "result"]]
     assert [t.kind for t in catalog.tables_of_cell(cid)] == ["saved", "result", "result"]  # same instant: by name
-    assert [t.name for t in catalog.earlier_tables_of_cell(cid, "run-2")] == ["rt_20260101_000000"]
+    assert [t.name for t in catalog.tables_of_cell(cid, except_run="run-2")] == ["rt_20260101_000000"]
 
 
-def test_drop_of_cell_drops_only_rt_tables_of_that_cell_and_drop_earlier_spares_the_current_run(full):
+def test_drop_of_cell_drops_only_rt_tables_of_that_cell_and_spares_the_excepted_run(full):
     catalog, cid, results_db = full
     _make_tables(results_db, "rt_a", "rt_b", "kept", "rt_c")
     register_table(catalog, "rt_a", cid, 1)
     register_table(catalog, "rt_b", cid, 2)
     register_table(catalog, "kept", cid, 2)
     register_table(catalog, "rt_c", "cell-2", 3)
-    assert catalog.drop_earlier_of_cell(cid, "run-2") == ["rt_a"]
+    assert catalog.drop_of_cell(cid, except_run="run-2") == ["rt_a"]
     assert not _exists(results_db, "rt_a") and _exists(results_db, "rt_b")
     assert catalog.drop_of_cell(cid) == ["rt_b"]
     assert _exists(results_db, "kept") and _exists(results_db, "rt_c")

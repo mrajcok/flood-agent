@@ -1,9 +1,17 @@
+import hashlib
+import re
 import sqlite3
 from contextlib import closing
 
 import pytest
 
-from flood_agent.app_database import AppDatabase, OtherSchemaVersion
+from flood_agent.app_database import SCHEMA, SCHEMA_VERSION, AppDatabase, OtherSchemaVersion
+
+
+def test_a_change_to_the_schema_comes_with_a_new_version():
+    without_comments = " ".join(re.sub(r"--.*", "", SCHEMA).split())
+    digest = hashlib.sha256(without_comments.encode()).hexdigest()[:16]
+    assert (SCHEMA_VERSION, digest) == (5, "b9a7967cb44cf1dd"), "The schema changed: raise SCHEMA_VERSION, then update both here."
 
 
 def test_a_new_database_is_created_and_reopens_with_what_was_written(tmp_path):

@@ -10,7 +10,7 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal, Sequence, get_args
+from typing import Callable, Literal, NamedTuple, Sequence, get_args
 
 from flood_agent.app_database import AppDatabase
 from flood_agent.cell_kinds import AI
@@ -26,8 +26,15 @@ StoredRunStatus = RunStatus | Literal["running"]
 
 DEFAULT_MAX_ROWS = 1000
 
-StepItem = tuple[dict, list[tuple]]
-"""A message, with the Displays (kind, table id, definition) shown after it. A Count Display has no table id."""
+
+class SavedDisplay(NamedTuple):
+    kind: str
+    table_id: int | None  # None: a Count Display
+    definition: dict
+
+
+StepItem = tuple[dict, list[SavedDisplay]]
+"""A message, with the Displays shown after it."""
 
 
 @dataclass(frozen=True)

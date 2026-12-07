@@ -5,7 +5,6 @@ from contextlib import closing
 from pathlib import Path
 
 SCHEMA_VERSION = 5
-"""Raise this with every change to the schema: a database of any other version is refused."""
 
 SCHEMA = """
 CREATE TABLE notebooks (

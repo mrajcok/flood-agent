@@ -59,7 +59,7 @@ def test_refreshing_a_table_deleted_elsewhere_shows_it_as_expired(build_agent, l
     expect(page.locator(".display").get_by_text("expired", exact=True)).to_be_visible()
 
 
-def test_paging_through_a_table_deleted_elsewhere_shows_it_as_expired(build_agent, live_page, monkeypatch):
+def test_sorting_a_table_deleted_elsewhere_shows_it_as_expired(build_agent, live_page, monkeypatch):
     agent, _, page, table = ask_for_recent_table(build_agent, live_page, monkeypatch)
     expect(page.locator(".display tbody tr")).to_have_count(2)
     agent.tables.delete(table)

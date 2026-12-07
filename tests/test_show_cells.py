@@ -31,21 +31,21 @@ async def test_show_tables_lists_the_readable_tables_with_no_table_made(build_ag
 
     r = run_of(agent, nb, 1)
     assert r["status"] == "ok" and isinstance(events[-1], TurnEnd)
-    names = column(r["result"], "table_name")
+    names = column(r["show_output"], "table_name")
     assert "flows" in names and made[0] in names
-    assert r["result"]["row_count"] == len(names)
+    assert r["row_count"] == len(names)
     assert agent.tables.names() == made
     assert agent.tables.tables_of_run(show, r["id"]) == []
 
 
 async def test_show_columns_and_describe_table(build_agent):
     agent, nb, cell, _ = await ran_show(build_agent, "SHOW COLUMNS")
-    res = run_of(agent, nb, 0)["result"]
+    res = run_of(agent, nb, 0)["show_output"]
     flows = [c for t, c in zip(column(res, "table_name"), column(res, "column_name")) if t == "flows"]
     assert "dport" in flows
 
     agent, nb, cell, _ = await ran_show(build_agent, "DESCRIBE TABLE", "flows")
-    res = run_of(agent, nb, 0)["result"]
+    res = run_of(agent, nb, 0)["show_output"]
     assert run_of(agent, nb, 0)["status"] == "ok" and {"dport", "bytes"} <= set(column(res, "column_name"))
 
 
@@ -53,22 +53,22 @@ async def test_describe_of_an_unreadable_table_fails(build_agent):
     agent, nb, cell, events = await ran_show(build_agent, "DESCRIBE TABLE", "sqlite_master")
     r = run_of(agent, nb, 0)
     assert r["status"] == "failed" and any(isinstance(e, TurnError) for e in events)
-    assert "sqlite_master" in r["result"]["raw_error"]
+    assert "sqlite_master" in r["raw_error"]
 
 
 async def test_the_other_commands_are_not_available_on_the_development_database(build_agent):
     assert len(SHOW_COMMANDS) == 17
     agent, nb, cell, _ = await ran_show(build_agent, "SHOW USERS")
     r = run_of(agent, nb, 0)
-    assert r["status"] == "failed" and NOT_AVAILABLE in r["result"]["raw_error"]
+    assert r["status"] == "failed" and NOT_AVAILABLE in r["raw_error"]
 
 
 async def test_there_is_no_row_cap_and_rows_are_kept_with_the_run(build_agent):
     agent = build_agent(ScriptedLLM())
     nb = agent.notebooks.create_notebook()
     await run(agent, nb, add_sql_cell(agent, nb, command="SHOW COLUMNS", max_rows=1))
-    res = run_of(agent, nb, 0)["result"]
-    assert res["row_count"] > 1 and len(res["rows"]) == res["row_count"] and not res.get("truncated_to")
+    r = run_of(agent, nb, 0)
+    assert r["row_count"] > 1 and len(r["show_output"]["rows"]) == r["row_count"]
 
 
 async def test_an_ai_cell_below_sees_the_statement_and_only_some_rows_with_a_note(make_agent, monkeypatch):
@@ -79,7 +79,7 @@ async def test_an_ai_cell_below_sees_the_statement_and_only_some_rows_with_a_not
     show = add_sql_cell(agent, nb, command="SHOW COLUMNS")
     ai = add_ai_cell(agent, nb, prompt="q")
     await run(agent, nb, show)
-    total = run_of(agent, nb, 0)["result"]["row_count"]
+    total = run_of(agent, nb, 0)["row_count"]
     await run(agent, nb, ai)
     user = llm.calls[0][1]["content"]
     assert total > 3

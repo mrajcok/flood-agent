@@ -8,6 +8,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence, get_args
 
@@ -35,6 +36,16 @@ def rename_data_source(node: Any, old: str, new: str) -> Any:
 
 
 DEFAULT_MAX_ROWS = 1000
+
+StepItem = tuple[dict, list[tuple]]
+"""A message, with the Displays (kind, table, definition) shown after it."""
+
+
+@dataclass(frozen=True)
+class SqlRunOutput:
+    row_count: int | None = None  # None: the Run made no rows (a count, say)
+    raw_error: str | None = None  # for the user only: never sent to AI Cells below
+    show_output: dict | None = None  # a SHOW or DESCRIBE's {columns, rows}
 
 
 def _now() -> int:
@@ -107,7 +118,7 @@ class NotebookStore:
                  before: str | None = None) -> str:
         """Insert a cell of this kind with this Draft after cell `after`, before cell `before`, or at the end.
         KeyError if the notebook (or `after`/`before` in it) is unknown."""
-        cell_id, now = uuid.uuid4().hex, self._now()
+        cell_id = uuid.uuid4().hex
         with closing(self._connect()) as con, con:
             if con.execute("SELECT 1 FROM notebooks WHERE id=?", (notebook_id,)).fetchone() is None:
                 raise KeyError(notebook_id)
@@ -130,8 +141,8 @@ class NotebookStore:
                 position = row[0] + 1
                 con.execute("UPDATE cells SET position=position+1 WHERE notebook_id=? AND position>=?",
                             (notebook_id, position))
-            con.execute("INSERT INTO cells(id, notebook_id, position, kind, draft, created_at) VALUES (?,?,?,?,?,?)",
-                        (cell_id, notebook_id, position, kind, json.dumps(draft), now))
+            con.execute("INSERT INTO cells(id, notebook_id, position, kind, draft) VALUES (?,?,?,?,?)",
+                        (cell_id, notebook_id, position, kind, json.dumps(draft)))
             self._touch(con, notebook_id)
         return cell_id
 
@@ -202,14 +213,16 @@ class NotebookStore:
             "id": run["id"], "status": run["status"], "prompt": run["prompt"],
             "settings": json.loads(run["settings"]), "context_fingerprint": run["context_fingerprint"],
             "number": run["number"], "started_at": run["started_at"], "finished_at": run["finished_at"],
-            "context_tokens": run["context_tokens"], "messages": messages,
-            "added_tables": json.loads(run["added_tables"]),
-            "error": run["error"], "result": json.loads(run["result"]) if run["result"] else None,
+            "messages": messages, "added_tables": json.loads(run["added_tables"]),
+            "error": run["error"], "row_count": run["row_count"], "raw_error": run["raw_error"],
+            "show_output": json.loads(run["show_output"]) if run["show_output"] else None,
+            "elapsed_ms": run["elapsed_ms"],
             "trace": json.loads(run["trace"]) if run["trace"] else None,
         }
 
-    def start_run(self, cell_id: str, prompt: str, settings: dict, fingerprint: str) -> str:
-        """Replace the cell's latest Run with a new, running one; returns its id."""
+    def start_run(self, cell_id: str, prompt: str, settings: dict, fingerprint: str | None) -> str:
+        """Replace the cell's latest Run with a new, running one; returns its id. `fingerprint` is of the context it is
+        sent: None for a SQL Cell."""
         run_id, now = uuid.uuid4().hex, self._now()
         with closing(self._connect()) as con, con:
             notebook_id = con.execute("SELECT notebook_id FROM cells WHERE id=?", (cell_id,)).fetchone()[0]
@@ -232,20 +245,31 @@ class NotebookStore:
                 " ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1", (kind,)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def save_result(self, run_id: str, result: dict) -> None:
+    def finish_run(self, run_id: str, status: RunStatus, error: str | None = None, trace: dict | None = None) -> None:
+        """End a Run as ok, failed or stopped, with its Trace if it has one. A failed Run needs its value-free reason
+        (what AI Cells below are told); no other status may have one."""
         with closing(self._connect()) as con, con:
-            con.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), run_id))
+            if trace is not None:
+                con.execute("UPDATE runs SET trace=? WHERE id=?", (json.dumps(trace).encode("utf-8"), run_id))
+            self._finish(con, run_id, status, error)
 
-    def finish_run(self, run_id: str, status: RunStatus, error: str | None = None) -> None:
-        """End a Run as ok, failed or stopped. A failed Run needs its value-free reason (what AI Cells below are
-        told); no other status may have one."""
+    def finish_sql_run(
+        self, run_id: str, item: StepItem, output: SqlRunOutput, elapsed_ms: int, status: RunStatus, error: str | None,
+    ) -> None:
+        """End a SQL Cell's Run whose query came back (see `finish_run`) and save what it made, all or nothing."""
+        show_output = None if output.show_output is None else json.dumps(output.show_output)
+        with closing(self._connect()) as con, con:
+            self._add_items(con, run_id, [item])
+            con.execute("UPDATE runs SET row_count=?, raw_error=?, show_output=?, elapsed_ms=? WHERE id=?",
+                        (output.row_count, output.raw_error, show_output, elapsed_ms, run_id))
+            self._finish(con, run_id, status, error)
+
+    def _finish(self, con: sqlite3.Connection, run_id: str, status: RunStatus, error: str | None) -> None:
         if status not in get_args(RunStatus):
             raise ValueError(f"a Run cannot finish as {status!r}")
         if (status == "failed") != (error is not None):
             raise ValueError("a failed Run needs an error, and only a failed Run may have one")
-        with closing(self._connect()) as con, con:
-            con.execute("UPDATE runs SET status=?, error=?, finished_at=? WHERE id=?",
-                        (status, error, self._now(), run_id))
+        con.execute("UPDATE runs SET status=?, error=?, finished_at=? WHERE id=?", (status, error, self._now(), run_id))
 
     def running_runs(self) -> list[str]:
         """The ids of every Run still marked running, in any notebook."""
@@ -273,7 +297,7 @@ class NotebookStore:
         con.execute("UPDATE runs SET added_tables=? WHERE id=?", (json.dumps([*json.loads(added), *tables]), run_id))
 
     def add_step(
-        self, run_id: str, items: list[tuple[dict, list[tuple]]], adds: Sequence[str] = (),
+        self, run_id: str, items: list[StepItem], adds: Sequence[str] = (),
         settings: dict | None = None, draft: dict | None = None,
     ) -> tuple[list[int], list[list[int]]]:
         """Persist one LLM step atomically (messages and Displays together).
@@ -281,8 +305,6 @@ class NotebookStore:
         `adds`: the Telemetry tables the step's results bring into the conversation (add_to_scope), appended to the
         Run's `added_tables`. `settings` and `draft`, when given, replace the settings the Run recorded and its Cell's
         Draft, in the same transaction."""
-        ids: list[int] = []
-        display_ids: list[list[int]] = []
         with closing(self._connect()) as con, con:
             if adds:
                 self._record_added(con, run_id, adds)
@@ -291,22 +313,22 @@ class NotebookStore:
             if draft is not None:
                 con.execute("UPDATE cells SET draft=? WHERE id=(SELECT cell_id FROM runs WHERE id=?)",
                             (json.dumps(draft), run_id))
-            for message, displays in items:
-                mid = con.execute("INSERT INTO run_messages(run_id, body) VALUES (?,?)",
-                                  (run_id, json.dumps(message))).lastrowid or 0
-                ids.append(mid)
-                display_ids.append([])
-                for kind, table, definition in displays:
-                    cur = con.execute(
-                        "INSERT INTO run_displays(run_id, after_message_id, kind, result_table, definition)"
-                        " VALUES (?,?,?,?,?)", (run_id, mid, kind, table, json.dumps(definition)))
-                    display_ids[-1].append(int(cur.lastrowid or 0))
-        return ids, display_ids
+            return self._add_items(con, run_id, items)
 
-    def save_trace(self, run_id: str, trace: dict, context_tokens: int | None) -> None:
-        with closing(self._connect()) as con, con:
-            con.execute("UPDATE runs SET trace=?, context_tokens=? WHERE id=?",
-                        (json.dumps(trace).encode("utf-8"), context_tokens, run_id))
+    @staticmethod
+    def _add_items(con: sqlite3.Connection, run_id: str, items: list[StepItem]) -> tuple[list[int], list[list[int]]]:
+        ids: list[int] = []
+        display_ids: list[list[int]] = []
+        for message, displays in items:
+            mid = con.execute("INSERT INTO run_messages(run_id, body) VALUES (?,?)",
+                              (run_id, json.dumps(message))).lastrowid or 0
+            ids.append(mid)
+            display_ids.append([])
+            for kind, table, definition in displays:
+                cur = con.execute("INSERT INTO run_displays(message_id, kind, result_table, definition) VALUES (?,?,?,?)",
+                                  (mid, kind, table, json.dumps(definition)))
+                display_ids[-1].append(int(cur.lastrowid or 0))
+        return ids, display_ids
 
     def transcript(self, run_id: str) -> list[dict]:
         """A Run's messages interleaved with its Displays, in order (no Trace):
@@ -318,8 +340,8 @@ class NotebookStore:
         for row in rows:
             out.append({"type": "message", "message": json.loads(row["body"])})
             out += [{"type": "display", "display_id": d["id"],
-                     **{k: v for k, v in d.items() if k not in ("id", "after_message_id")}}
-                    for d in displays if d["after_message_id"] == row["id"]]
+                     **{k: v for k, v in d.items() if k not in ("id", "message_id")}}
+                    for d in displays if d["message_id"] == row["id"]]
         return out
 
     def count_display(self, display_id: int) -> dict | None:
@@ -356,8 +378,10 @@ class NotebookStore:
                 con.execute("UPDATE cells SET draft=? WHERE id=?", (json.dumps({**draft, "displays": displays}), row[0]))
 
     def displays(self, run_id: str) -> list[dict]:
-        """The Display definitions of a Run: {id, after_message_id, kind, result_table, **definition}."""
+        """The Display definitions of a Run: {id, message_id, kind, result_table, **definition}."""
         with closing(self._connect()) as con:
-            return [{"id": r["id"], "after_message_id": r["after_message_id"], "kind": r["kind"],
+            return [{"id": r["id"], "message_id": r["message_id"], "kind": r["kind"],
                      "result_table": r["result_table"], **json.loads(r["definition"])}
-                    for r in con.execute("SELECT * FROM run_displays WHERE run_id=? ORDER BY id", (run_id,))]
+                    for r in con.execute(
+                        "SELECT d.* FROM run_displays d JOIN run_messages m ON m.id = d.message_id"
+                        " WHERE m.run_id=? ORDER BY d.id", (run_id,))]

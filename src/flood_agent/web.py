@@ -58,7 +58,7 @@ from flood_agent.show_commands import SHOW_COMMANDS
 from flood_agent.sign_in import SignInConfig
 from flood_agent.table_replacement import RefreshInProgress
 from flood_agent.table_sources import sources_json
-from flood_agent.trace import short_model, split_system_prompt
+from flood_agent.trace import context_tokens, short_model, split_system_prompt
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -297,15 +297,12 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                     items.append({"type": "assistant", "text": text})
         return items
 
-    def refreshed_elsewhere(space: UserSpace, run: dict) -> int | None:
+    def refreshed_elsewhere(space: UserSpace, cell_id: str, run: dict) -> int | None:
         """When a SQL Cell's table was last refreshed (in the Tables dialog, say) after the Run finished, else None."""
-        name = (run["result"] or {}).get("table")
-        if not name or run["finished_at"] is None:
+        tables = space.tables.tables_of_run(cell_id, run["id"])
+        if not tables or run["finished_at"] is None:
             return None
-        try:
-            as_of = space.tables[name].as_of_ms
-        except (KeyError, TableExpired):  # dropped or expired
-            return None
+        as_of = tables[0].as_of_ms
         return as_of if as_of > run["finished_at"] else None
 
     def markdown_view(space: UserSpace, cell: MarkdownCell) -> dict:
@@ -366,7 +363,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             "stopped": run["status"] == "stopped", "failed": run["status"] == "failed", "error": run["error"], "trace": trace,
             "calls": trace["totals"]["llm_steps"] if trace else None,
             "cost": trace["totals"]["cost"] if trace else None,
-            "context": usage(run["context_tokens"], ran.model),
+            "context": usage(context_tokens(trace) if trace else None, ran.model),
         }
         return view
 
@@ -377,10 +374,10 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if starting or run is None or cell.run is None:
             return view
         view["output"] = output_items(space, cell, refreshable_counts=False)
-        view["result"] = run["result"]
+        view |= {k: run[k] for k in ("row_count", "raw_error", "show_output", "elapsed_ms")}
         view["ran_utc"] = time.strftime("%H:%M UTC", time.gmtime(run["started_at"] / 1000))
         view["started_at_ms"] = run["started_at"]
-        view["refreshed_at_ms"] = refreshed_elsewhere(space, run)
+        view["refreshed_at_ms"] = refreshed_elsewhere(space, cell.id, run)
         view["ran"] = {"statement": cell.run.statement, "command": cell.run.settings.command,
                        "max_rows": cell.run.settings.max_rows}
         return view

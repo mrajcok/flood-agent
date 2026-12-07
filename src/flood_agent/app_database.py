@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 """Raise this with every change to the schema: a database of any other version is refused."""
 
 SCHEMA = """
@@ -19,8 +19,7 @@ CREATE TABLE cells (
   notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
   position INTEGER NOT NULL,
   kind TEXT NOT NULL,
-  draft TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  draft TEXT NOT NULL
 );
 CREATE INDEX cells_notebook ON cells(notebook_id, position);
 CREATE TABLE runs (
@@ -29,14 +28,16 @@ CREATE TABLE runs (
   status TEXT NOT NULL,
   prompt TEXT NOT NULL,
   settings TEXT NOT NULL,
-  context_fingerprint TEXT NOT NULL,
+  context_fingerprint TEXT,
   started_at INTEGER NOT NULL,
   number INTEGER NOT NULL DEFAULT 0,
   finished_at INTEGER,
-  context_tokens INTEGER,
   trace BLOB,
-  result TEXT,
   error TEXT,
+  row_count INTEGER,
+  raw_error TEXT,
+  show_output TEXT,
+  elapsed_ms INTEGER,
   added_tables TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE run_messages (
@@ -47,14 +48,12 @@ CREATE TABLE run_messages (
 CREATE INDEX run_messages_run ON run_messages(run_id);
 CREATE TABLE run_displays (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  after_message_id INTEGER NOT NULL REFERENCES run_messages(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES run_messages(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   result_table TEXT,
   definition TEXT NOT NULL
 );
-CREATE INDEX run_displays_run ON run_displays(run_id);
-CREATE INDEX run_displays_message ON run_displays(after_message_id);
+CREATE INDEX run_displays_message ON run_displays(message_id);
 CREATE TABLE result_tables (
   name TEXT PRIMARY KEY,
   cell_id TEXT NOT NULL,  -- not foreign keys: a table outlives its Cell and Run (ADR 0003, 0004)

@@ -16,7 +16,7 @@ GOLDEN = json.loads((Path(__file__).parent / "ai_cell_context_golden.json").read
 
 def _run(id, status="ok", messages=(), fp="x", error=None):
     return {"id": id, "status": status, "messages": list(messages), "context_fingerprint": fp, "error": error,
-            "number": 1, "added_tables": []}
+            "number": 1, "added_tables": [], "prompt": f"prompt of {id}"}
 
 
 def _cell(id, kind, draft=None, run=None):
@@ -67,7 +67,7 @@ def test_what_a_cell_is_sent_is_byte_identical_to_before(cell_id):
     context = ctx.context_above(_cells(), cell_id)
     want = GOLDEN[cell_id]
     assert context.messages == want["messages"]
-    assert [list(pair) for pair in context.above] == want["above"]
+    assert [[r.cell_id, r.run_id] for r in context.above] == want["above"]
     assert context.fingerprint == want["fp"]
 
 
@@ -143,7 +143,12 @@ def test_the_cells_passed_in_are_not_modified():
     assert cells == before
 
 
-def test_listed_result_tables_are_those_of_cells_above_then_the_cells_own_run_by_creation_time_then_name():
+def test_a_run_above_is_listed_with_its_prompt_only_if_its_cell_is_an_ai_cell():
+    prompts = {r.cell_id: r.prompt for r in ctx.context_above(_cells(), "ai2").above}
+    assert prompts == {"sql1": None, "sql2": None, "ai1": "prompt of ra1"}
+
+
+def test_listed_result_tables_are_those_of_each_run_with_its_prompt_by_creation_time_then_name():
     from types import SimpleNamespace as T
     made = {
         ("a", "ra"): [T(name="rt_b", created_at_ms=2), T(name="rt_a", created_at_ms=2)],
@@ -156,6 +161,8 @@ def test_listed_result_tables_are_those_of_cells_above_then_the_cells_own_run_by
         asked.append((cell_id, run_id))
         return made.get((cell_id, run_id), [])
 
-    listed = ctx.listed_result_tables([("a", "ra"), ("b", "rb")], "me", "rme", tables_of_run)
-    assert [t.name for t in listed] == ["rt_old", "rt_a", "rt_b", "rt_own"]
+    runs = [ctx.ListedRun("a", "ra", "ports"), ctx.ListedRun("b", "rb", None), ctx.ListedRun("me", "rme", "mine")]
+    listed = ctx.listed_result_tables(runs, tables_of_run)
+    assert [(t.table.name, t.prompt) for t in listed] == [
+        ("rt_old", None), ("rt_a", "ports"), ("rt_b", "ports"), ("rt_own", "mine")]
     assert asked == [("a", "ra"), ("b", "rb"), ("me", "rme")]

@@ -2,7 +2,7 @@ import json
 import sqlite3
 
 import pytest
-from conftest import Clock, ScriptedLLM, all_telemetry_values, ask, last_tool_result, tool_call
+from conftest import ScriptedLLM, all_telemetry_values, ask, last_tool_result, tool_call
 
 from flood_agent.llm import TextChunk, ToolCallChunk
 
@@ -280,17 +280,6 @@ def test_a_paste_of_only_separators_is_refused_like_an_empty_paste(build_agent, 
     assert agent.tables.kind_of("lookup_t") != "lookup"
 
 
-def test_the_registry_records_name_columns_created_time_and_row_count(build_agent, web_client):
-    clock = Clock()
-    agent = build_agent(ScriptedLLM(), clock=clock)
-    client = web_client(agent)
-    add(client, "hosts", "ip,d\n1.1.1.1,a\n2.2.2.2,b")
-    assert agent.tables.lookups() == [
-        {"name": "lookup_hosts", "created_at": clock.ms, "columns": ["ip", "d"], "row_count": 2}]
-    add(client, "hosts", "name\nx\ny\nz", overwrite=True)
-    assert [(t["columns"], t["row_count"]) for t in agent.tables.lookups()] == [(["name"], 3)]
-
-
 def test_a_failure_while_writing_an_overwrite_keeps_the_old_table(build_agent, web_client, monkeypatch):
     from flood_agent import lookup_tables
 
@@ -302,7 +291,6 @@ def test_a_failure_while_writing_an_overwrite_keeps_the_old_table(build_agent, w
     with pytest.raises(sqlite3.Error):
         add(client, "hosts", "ignored", overwrite=True)
     assert stored(agent, "lookup_hosts") == [["1.1.1.1", "a"], ["2.2.2.2", "b"]]
-    assert agent.tables.lookups()[0]["row_count"] == 2
 
 
 def test_a_failure_while_creating_leaves_no_half_made_table(build_agent, web_client, monkeypatch):

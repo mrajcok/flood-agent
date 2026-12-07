@@ -9,15 +9,11 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable
+from typing import Iterable
 
 import yaml
 
-from flood_agent.ai_cell_context import SystemPrompt
-
-if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
-    from flood_agent.catalog import Table
-
+from flood_agent.ai_cell_context import ListedTable, SystemPrompt
 
 SYSTEM_INSTRUCTIONS = """\
 You help analysts explore network telemetry (flow records, DNS response metadata and Diameter
@@ -253,7 +249,7 @@ class SemanticLayer:
                      if set(reads) <= after and not set(reads) <= before]
         return "".join(self._table_section(t) for t in added) + self._metrics_section(completed)
 
-    def system_prompt(self, result_tables: "list[Table] | None" = None) -> str:
+    def system_prompt(self, result_tables: list[ListedTable] | None = None) -> str:
         """The system prompt, assembled by the AI Cell context module from these instructions, the shared part of this
         layer and the tables. No table's own part is in it, so it is the same whatever a Cell's scope (ADR 0007)."""
         return SystemPrompt.build(SYSTEM_INSTRUCTIONS, self.shared_part(), result_tables or []).render()

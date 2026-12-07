@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import AsyncIterator, Callable
 
-from flood_agent import queries, table_names
+from flood_agent import queries
 from flood_agent.ai_cell_context import SHOW_CELL_LABEL, SQL_CELL_LABEL, STOPPED_BELOW
 from flood_agent.catalog import Catalog, CellRun, Table, TableExpired
 from flood_agent.cell import SqlCell
@@ -248,8 +248,8 @@ class SqlCellRuns:
             return failure(result)
         name = result.result_table
         try:
-            self.tables.register_for(owner, name, title, result.columns, table_names.SQL_CELL_REQUEST,
-                                     result.truncated_to, sql=sql, max_rows=max_rows, sources=result.sources)
+            self.tables.register_for(owner, name, title, result.columns, sql=sql, max_rows=max_rows,
+                                     truncated=result.truncated_to is not None, sources=result.sources)
         except BaseException:
             self.runner.drop(name)
             raise

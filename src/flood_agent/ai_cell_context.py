@@ -7,7 +7,6 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Sequence
 
-from flood_agent import table_names
 from flood_agent.cell_kinds import AI, MARKDOWN
 
 if TYPE_CHECKING:  # annotations only: no import-time coupling to the Catalog
@@ -23,9 +22,24 @@ STOPPED_BELOW = "(stopped by the user)"  # how AI Cells below are sent a stopped
 
 
 @dataclass(frozen=True)
+class ListedRun:
+    """A Run whose Result Tables the system prompt lists."""
+
+    cell_id: str
+    run_id: str
+    prompt: str | None  # None for a SQL Cell's
+
+
+@dataclass(frozen=True)
+class ListedTable:
+    table: "Table"
+    prompt: str | None  # of the Run that made it; None if a SQL Cell did
+
+
+@dataclass(frozen=True)
 class AICellContext:
     messages: list[dict]  # from the Cells above, in order
-    above: list[tuple[str, str]]  # (cell id, run id) of each AI Cell above that has run
+    above: list[ListedRun]  # of each AI or SQL Cell above that has run
     fingerprint: str  # of `messages`; stored with the Run to detect Stale
 
 
@@ -40,7 +54,7 @@ def cells_above(cells: list[dict], cell_id: str) -> list[dict]:
 
 def context_above(cells: list[dict], cell_id: str) -> AICellContext:
     messages: list[dict] = []
-    above: list[tuple[str, str]] = []
+    above: list[ListedRun] = []
     for other in cells_above(cells, cell_id):
         if other["kind"] == MARKDOWN:
             text = other["draft"].get("text", "").strip()
@@ -48,7 +62,8 @@ def context_above(cells: list[dict], cell_id: str) -> AICellContext:
                 messages.append({"role": "user", "content": markdown_note(other["draft"])})
         elif other["run"]:
             messages += what_ran(other["run"])
-            above.append((other["id"], other["run"]["id"]))
+            prompt = other["run"]["prompt"] if other["kind"] == AI else None
+            above.append(ListedRun(other["id"], other["run"]["id"], prompt))
     return AICellContext(messages, above, fingerprint(messages))
 
 
@@ -60,14 +75,13 @@ def semantic_layer_note(tables: Sequence[str], addition: str) -> str:
 
 
 def listed_result_tables(
-    above: list[tuple[str, str]], cell_id: str, run_id: str, tables_of_run: "Callable[[str, str], list[Table]]",
-) -> "list[Table]":
-    """The Result Tables the system prompt lists: those of the AI Cells above (their current Runs, `above`) plus
-    the Cell's own current Run, oldest first then by name. `tables_of_run(cell_id, run_id)` looks up the live
+    runs: Sequence[ListedRun], tables_of_run: "Callable[[str, str], list[Table]]",
+) -> list[ListedTable]:
+    """The Result Tables the system prompt lists: those of `runs` (the current Runs of the Cells above, and the Cell's
+    own), oldest first then by name. `tables_of_run(cell_id, run_id)` looks up the live
     tables; asked afresh each time because a step can make a Result Table partway through a Run."""
-    tables = [t for c, r in above for t in tables_of_run(c, r)]
-    tables += tables_of_run(cell_id, run_id)
-    return sorted(tables, key=lambda t: (t.created_at_ms, t.name))
+    tables = [ListedTable(t, r.prompt) for r in runs for t in tables_of_run(r.cell_id, r.run_id)]
+    return sorted(tables, key=lambda t: (t.table.created_at_ms, t.table.name))
 
 
 def stale_cells(cells: list[dict]) -> set[str]:
@@ -161,7 +175,7 @@ class SystemPrompt:
     result_tables: str
 
     @classmethod
-    def build(cls, instructions: str, semantic_layer: str, tables: "list[Table]") -> "SystemPrompt":
+    def build(cls, instructions: str, semantic_layer: str, tables: list[ListedTable]) -> "SystemPrompt":
         return cls(
             f"{instructions}\n\n",
             f"{SEMANTIC_LAYER_HEADING}{semantic_layer}",
@@ -189,7 +203,7 @@ def parse_system_prompt(prompt: str | None) -> SystemPrompt:
     return SystemPrompt(head, SEMANTIC_LAYER_HEADING + layer, (rt_sep + rest).lstrip("\n"))
 
 
-def result_tables_section(tables: "list[Table]") -> str:
+def result_tables_section(tables: list[ListedTable]) -> str:
     """The live Result Tables of the cells above, and the cell's own earlier Runs: names, schemas and originating requests only."""
     if not tables:
         return (
@@ -205,10 +219,11 @@ def result_tables_section(tables: "list[Table]") -> str:
         "table not listed here, call describe_table(name) to see its columns, then query it by name; a live "
         "Result Table from another notebook can also be shown directly with show_table or show_chart.",
     ]
-    for t in tables:
+    for listed in tables:
+        t = listed.table
         cols = ", ".join(f"{c['name']} {c['type']}" for c in t.columns)
-        if t.request == table_names.SQL_CELL_REQUEST:
+        if listed.prompt is None:
             lines.append(f"- {t.name} (SQL Cell) {t.title}: columns {cols}")
         else:
-            lines.append(f"- {t.name} ({t.title}): columns {cols}; from request: {t.request!r}")
+            lines.append(f"- {t.name} ({t.title}): columns {cols}; from request: {listed.prompt!r}")
     return "\n".join(lines) + "\n"

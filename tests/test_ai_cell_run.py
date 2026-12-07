@@ -26,4 +26,5 @@ async def test_an_ai_cell_run_starts_from_the_context_above_and_records_its_tabl
     assert table.owner == CellRun(cell, run["id"])
     # the Result Tables the system prompt lists are worked out again before every step
     assert table.name not in parse_system_prompt(first[0]["content"]).result_tables
-    assert table.name in parse_system_prompt(second[0]["content"]).result_tables
+    listed = parse_system_prompt(second[0]["content"]).result_tables
+    assert f"- {table.name} (Ports): " in listed and "; from request: 'ports please'" in listed

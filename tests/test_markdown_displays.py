@@ -44,7 +44,6 @@ async def test_copy_to_markdown_inserts_below_with_the_text_and_a_display_per_ta
     assert draft["text"] == "Port 8443 moved most."
     assert draft["send_to_ai"] is False
     assert [(d["kind"], d["table"]) for d in draft["displays"]] == [("table", table), ("chart", table)]
-    assert draft["displays"][1]["spec"]["data"] == {"name": table}
 
 
 async def test_the_copy_still_has_its_displays_after_the_ai_cell_is_re_run(make_agent):
@@ -54,28 +53,6 @@ async def test_the_copy_still_has_its_displays_after_the_ai_cell_is_re_run(make_
     draft = draft_of(agent, nb, new)
     assert draft["text"] == "Port 8443 moved most." and len(draft["displays"]) == 2
     assert table in agent.tables
-
-
-async def test_saving_renames_the_chosen_rt_tables_and_the_copy_uses_the_new_names(make_agent):
-    agent, _, nb, cell, table = await ran_cell(make_agent)
-    assert agent.notebooks.markdown_copy_tables(nb, cell) == [table]
-    new = agent.notebooks.copy_to_markdown_cell(nb, cell, save={table: "top_ports"})
-
-    assert agent.tables["top_ports"].kind == "saved" and table not in agent.tables
-    assert {d["table"] for d in draft_of(agent, nb, new)["displays"]} == {"top_ports"}
-    # the AI Cell's own Displays followed the rename too
-    run_displays = displays_of(agent, nb, cell)
-    assert {d["result_table"] for d in run_displays} == {"top_ports"}
-    assert agent.notebooks.markdown_copy_tables(nb, cell) == []
-
-
-async def test_a_rename_elsewhere_updates_an_embedded_display_including_its_chart_spec(make_agent):
-    agent, _, nb, cell, table = await ran_cell(make_agent)
-    new = agent.notebooks.copy_to_markdown_cell(nb, cell)
-    agent.tables.update(table, new_name="renamed")
-    displays = draft_of(agent, nb, new)["displays"]
-    assert [d["table"] for d in displays] == ["renamed", "renamed"]
-    assert displays[1]["spec"]["data"] == {"name": "renamed"}
 
 
 async def test_a_ticked_copy_sends_the_text_and_table_names_but_no_rows(make_agent):
@@ -122,6 +99,10 @@ def test_the_page_renders_embedded_displays_and_the_endpoints_copy(build_agent, 
     assert 'data-kind="markdown"' in r.text and "Port 8443 moved most." in r.text
     assert "/api/results/keepers/rows" in r.text and "/api/results/keepers/chart-rows" in r.text
 
-    client.delete("/api/tables/keepers")
+    client.post("/api/results/keepers/settings", data={"name": "renamed"})
+    copy = client.get(f"/n/{nb}/cells/{cell_ids(client.app.state.agent, nb)[1]}").text
+    assert "/api/results/renamed/rows" in copy and "/api/results/renamed/chart-rows" in copy
+
+    client.delete("/api/tables/renamed")
     page = client.get(f"/n/{nb}").text
     assert len(re.findall(r"<em>expired</em>", page)) >= 2

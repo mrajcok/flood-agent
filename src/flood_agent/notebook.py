@@ -165,9 +165,24 @@ class Notebooks:
         return self._scope.at_cell(above).inherited if row["kind"] == AI else {}
 
     def run_transcript(self, notebook_id: str, cell_id: str) -> list[dict]:
-        """The transcript of the Cell's latest Run (its messages and Displays, in order); empty if it has not run."""
+        """The transcript of the Cell's latest Run (its messages and Displays, in order); empty if it has not run. A
+        Display's `result_table` is its table's current name: None if the table has expired, or for a count."""
         run = self._row(notebook_id, cell_id)["run"]
-        return self._store.transcript(run["id"]) if run else []
+        return self._transcript(run["id"]) if run else []
+
+    def _transcript(self, run_id: str) -> list[dict]:
+        items = self._store.transcript(run_id)
+        shown = iter(self._with_names([i for i in items if i["type"] == "display"]))
+        return [next(shown) if i["type"] == "display" else i for i in items]
+
+    def embedded_displays(self, cell: MarkdownCell) -> list[dict]:
+        """A Markdown Cell's embedded Displays, each with its table's current name as `result_table` (None if the
+        table has expired)."""
+        return self._with_names(list(cell.draft.displays))
+
+    def _with_names(self, displays: list[dict]) -> list[dict]:
+        names = self._tables.live_names(d["table_id"] for d in displays if d["table_id"] is not None)
+        return [{**d, "result_table": names.get(d["table_id"])} for d in displays]
 
     def _typed(self, row: dict) -> Cell:
         """The typed Cell for a stored row. An AI Cell's scopes are put in the Semantic Layer's order here, once, so
@@ -295,15 +310,15 @@ class Notebooks:
             raise ValueError("Only an AI Cell that has run can be copied to a Markdown Cell.")
         texts: list[str] = []
         displays: list[dict] = []
-        for item in self._store.transcript(cell["run"]["id"]):
+        for item in self._transcript(cell["run"]["id"]):
             if item["type"] == "message":
                 m = item["message"]
                 if m["role"] == "assistant" and m.get("content"):
                     text = ai_cell_context.without_stop_note(m["content"])
                     if text:
                         texts.append(text)
-            elif item["kind"] in ("table", "chart") and item["result_table"] in self._tables:
-                d = {"kind": item["kind"], "table": item["result_table"]}
+            elif item["kind"] in ("table", "chart") and item["result_table"] is not None:
+                d = {"kind": item["kind"], "table_id": item["table_id"], "table": item["result_table"]}
                 if item["kind"] == "chart":
                     d["spec"] = item["spec"]
                 displays.append(d)

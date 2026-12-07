@@ -11,7 +11,7 @@ from typing import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 from mcp.types import TextContent
 
-from flood_agent import ai_cell_context, flagging
+from flood_agent import ai_cell_context, chart_spec, flagging
 from flood_agent.ai_cell_context import ListedRun, ListedTable
 from flood_agent.catalog import Catalog, CellRun
 from flood_agent.cell import AiCell
@@ -120,24 +120,6 @@ def _unwrap(e: BaseException) -> BaseException:
     while isinstance(e, BaseExceptionGroup) and e.exceptions:
         e = e.exceptions[0]  # the MCP client wraps the real failure in a TaskGroup
     return e
-
-
-def resolve_chart_data(source: dict, table: str) -> dict:
-    resolved = _resolve_data(source, table, {"url": f"/api/results/{table}/chart-rows"})
-    assert isinstance(resolved, dict)
-    return resolved
-
-
-def _resolve_data(node, table: str, url: dict):
-    """Copy of the Chart Spec with every {"name": table} data reference replaced by the URL."""
-    if isinstance(node, dict):
-        return {
-            k: (dict(url) if k == "data" and v == {"name": table} else _resolve_data(v, table, url))
-            for k, v in node.items()
-        }
-    if isinstance(node, list):
-        return [_resolve_data(i, table, url) for i in node]
-    return node
 
 
 class AiCellRuns:
@@ -378,20 +360,20 @@ class AiCellRuns:
             # step's calls have been answered, so a failure partway never leaves history with
             # an unanswered tool_call.
             items: list[tuple[dict, list[tuple]]] = [(assistant, [])]
-            # The step's Display events in call order, sent once the step is saved (a Count Display needs its
-            # id): (event, index in items of the message its Display is saved after).
-            step_displays: list[tuple[DisplayEvent | CountEvent, int]] = []
+            # What the step shows, in call order, sent once the step is saved (a Count Display needs its id):
+            # each with the index in items of the message its Display is saved after.
+            step_displays: list[tuple[DisplayMade | CountEvent, int]] = []
             for c in calls:
                 call_started = time.monotonic()
                 content, args, executed_sql, failed, outcome = await self._run_tool(connection, c, trace, active)
                 failed_attempts += failed
                 trace.tool_call(c.name, args, content, call_started, executed_sql)
-                displays, events = [], []
+                displays = []
                 if isinstance(outcome, ResultTableMade):
                     trace.result_table(outcome.result_table, outcome.row_count, outcome.columns)
                 elif isinstance(outcome, DisplayMade):
-                    displays, events = self._prepare_displays(outcome, trace)
-                step_displays += [(e, len(items)) for e in events]
+                    displays.append(self._saved_display(outcome, trace))
+                    step_displays.append((outcome, len(items)))
                 count = self._count_display(c.name, outcome, args)
                 if count:
                     displays.append((COUNT_KIND, None, {"title": count.title, "value": count.value, "sql": count.sql,
@@ -404,10 +386,12 @@ class AiCellRuns:
                 trace.add("scope_added", **addition.trace_entry)
             if added:
                 await queue.put(ScopeAdded(added))
-            for event, index in step_displays:
-                if isinstance(event, CountEvent):
-                    event.display_id = display_ids[index][-1]  # a call makes one Display: its count is the last
-                await queue.put(event)
+            for shown, index in step_displays:
+                if isinstance(shown, CountEvent):
+                    shown.display_id = display_ids[index][-1]  # a call makes one Display: its count is the last
+                    await queue.put(shown)
+                elif event := self._display_event(shown):
+                    await queue.put(event)
             history.extend(m for m, _ in items)
             live.open = False
             if not calls:
@@ -528,26 +512,27 @@ class AiCellRuns:
             truncated=made.truncated_to is not None, sources=made.sources,
         )
 
-    def _prepare_displays(
-        self, made: DisplayMade, trace: TraceBuilder,
-    ) -> tuple[list[tuple], list[DisplayEvent]]:
-        """The Display a tool call made: the definitions [(kind, result_table, definition)] to persist with
-        the tool message, and the events to send the user once the step is saved."""
+    def _saved_display(self, made: DisplayMade, trace: TraceBuilder) -> tuple[str, int, dict]:
+        """The Display a tool call made, as it is saved with the tool message (see `StepItem`)."""
         display = made.display
-        table = display["result_table"]
-        # Any live Result Table may be shown (ADR 0003); the Display is saved with this
-        # Cell, but the table stays owned by the one that created it.
-        live = table in self.tables
-        if display["kind"] == "chart":
-            source = display["spec"]
-            resolved = resolve_chart_data(source, table)
-            trace.add("chart_spec", result_table=table, source_spec=source, spec=resolved)
-            event = DisplayEvent("chart", table, spec=resolved, source_spec=source)
-            return ([("chart", table, {"spec": source})] if live else []), [event]
-        if not live:
-            return [], []
-        return ([(display["kind"], table, {"columns": display["columns"]})],
-                [DisplayEvent(display["kind"], table, display["columns"])])
+        if display["kind"] != "chart":
+            return display["kind"], made.table_id, {"columns": display["columns"]}
+        table, source = display["result_table"], display["spec"]
+        stored = chart_spec.to_stored(source, table)
+        trace.add("chart_spec", result_table=table, source_spec=source, spec=chart_spec.to_shown(stored, table))
+        return "chart", made.table_id, {"spec": stored}
+
+    def _display_event(self, made: DisplayMade) -> DisplayEvent | None:
+        """The event that shows a saved Display under its table's current name; None if the table is not live."""
+        display = made.display
+        table = self.tables.live_names([made.table_id]).get(made.table_id)
+        if table is None:
+            return None
+        if display["kind"] != "chart":
+            return DisplayEvent(display["kind"], table, display["columns"])
+        source = display["spec"]
+        spec = chart_spec.to_shown(chart_spec.to_stored(source, display["result_table"]), table)
+        return DisplayEvent("chart", table, spec=spec, source_spec=source)
 
     def _count_display(self, tool: str, outcome: Outcome | None, args: dict) -> CountEvent | None:
         """A successful run_count_query makes a Count Display (shown once it is saved); any other call

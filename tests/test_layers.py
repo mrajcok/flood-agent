@@ -19,7 +19,6 @@ STORAGE_IMPORTERS = {
     "sql_cell_run": "a Run module",
     "ai_cell_run": "a Run module",
     "cell": "the Cell module saves Drafts and reads the default row cap",
-    "mcp_server": "the pure rename_data_source helper",
     "evalset.notebook": "the DEFAULT_MAX_ROWS constant",
 }
 

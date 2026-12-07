@@ -34,9 +34,9 @@ CASES = [
     (TableDescribed("r1", "result", COLS, 3),
      '{"success": true, "name": "r1", "kind": "result", "columns": [{"name": "src", "type": "TEXT"}, '
      '{"name": "n", "type": "INTEGER"}], "row_count": 3}'),
-    (DisplayMade({"kind": "table", "result_table": "r1", "columns": ["src"]}),
+    (DisplayMade({"kind": "table", "result_table": "r1", "columns": ["src"]}, 4),
      '{"success": true, "display": {"kind": "table", "result_table": "r1", "columns": ["src"]}}'),
-    (DisplayMade({"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", "data": {"name": "r1"}}}, note="cap"),
+    (DisplayMade({"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", "data": {"name": "r1"}}}, 4, note="cap"),
      '{"success": true, "display": {"kind": "chart", "result_table": "r1", "spec": {"mark": "bar", '
      '"data": {"name": "r1"}}}, "note": "cap"}'),
     (Failed("Only SELECT is allowed."),'{"success": false, "error": "Only SELECT is allowed."}'),

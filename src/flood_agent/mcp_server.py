@@ -12,10 +12,9 @@ from pathlib import Path
 import anyio.to_thread
 from mcp.server.fastmcp import Context, FastMCP
 
-from flood_agent import logs, queries
-from flood_agent.catalog import CatalogView
+from flood_agent import chart_spec, logs, queries
+from flood_agent.catalog import CatalogView, Table, TableExpired
 from flood_agent.mcp_protocol import META_ADDING, META_MAX_RESULT_ROWS, META_SCOPE, META_USER
-from flood_agent.notebook_store import rename_data_source
 from flood_agent.semantic_layer_scope import telemetry_table
 from flood_agent.tool_outcome import (
     DisplayMade,
@@ -119,6 +118,13 @@ LOOKUP_NOT_SHOWABLE = (
     "That is a Lookup Table, which cannot be shown directly. Query it with run_query to make a "
     "Result Table, then show that."
 )
+
+
+def _live_table(catalog: CatalogView, name: str) -> Table | None:
+    try:
+        return catalog[name]
+    except (KeyError, TableExpired):
+        return None
 
 
 def _not_showable(catalog: CatalogView, name: str) -> str:
@@ -302,15 +308,15 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         will not see the rows."""
         # Any live Result Table may be shown (ADR 0003).
         catalog, runner = for_caller(ctx)
-        live = result_table in catalog
+        table = _live_table(catalog, result_table)
         result_table = CatalogView.canonical(result_table)
-        available = runner.result_columns(result_table) if live else None
-        if available is None:
+        available = runner.result_columns(result_table) if table else None
+        if table is None or available is None:
             return encode(Failed(_not_showable(catalog, result_table)))
         if columns is not None and not set(columns) <= set(available):
             return encode(Failed("Unknown column requested."))
         display = {"kind": "table", "result_table": result_table, "columns": columns or available}
-        return encode(DisplayMade(display))
+        return encode(DisplayMade(display, table.id))
 
     @mcp.tool()
     @_in_worker_thread
@@ -325,12 +331,11 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
         table = data.get("name") if isinstance(data, dict) else None
         if not isinstance(table, str):
             return encode(Failed("Missing data source. " + CHART_GUIDANCE))
-        live = table in catalog
-        if table != CatalogView.canonical(table):  # the Display records the table under its canonical name
-            vega_lite_spec = rename_data_source(vega_lite_spec, table, CatalogView.canonical(table))
-            table = CatalogView.canonical(table)
+        live = _live_table(catalog, table)
+        vega_lite_spec = chart_spec.with_table(vega_lite_spec, table, CatalogView.canonical(table))
+        table = CatalogView.canonical(table)
         count = runner.row_count(table) if live else None
-        if count is None:
+        if live is None or count is None:
             return encode(Failed(f"{_not_showable(catalog, table)} {CHART_GUIDANCE}"))
         violation = _find_violation(vega_lite_spec, table)
         if violation:
@@ -346,7 +351,7 @@ def create_server(settings: ServerSettings, clock: Callable[[], int] | None = No
                 "chart as covering all the data; to chart everything, aggregate or filter with run_query "
                 "(e.g. GROUP BY a time bucket) and chart the new Result Table."
             )
-        return encode(DisplayMade({"kind": "chart", "result_table": table, "spec": vega_lite_spec}, note))
+        return encode(DisplayMade({"kind": "chart", "result_table": table, "spec": vega_lite_spec}, live.id, note))
 
     return mcp
 

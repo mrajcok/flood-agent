@@ -10,10 +10,10 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Literal, Sequence, get_args
+from typing import Callable, Literal, Sequence, get_args
 
 from flood_agent.app_database import AppDatabase
-from flood_agent.cell_kinds import AI, MARKDOWN
+from flood_agent.cell_kinds import AI
 
 COUNT_KIND = "count"  # the kind of a Count Display, among table and chart Displays
 
@@ -24,21 +24,10 @@ StoredRunStatus = RunStatus | Literal["running"]
 """A Run's status as stored: how it ended, or running while it runs."""
 
 
-def rename_data_source(node: Any, old: str, new: str) -> Any:
-    """A saved Chart Spec with every {"name": old} data reference pointing at `new`."""
-    if isinstance(node, dict):
-        if node == {"name": old}:
-            return {"name": new}
-        return {k: rename_data_source(v, old, new) for k, v in node.items()}
-    if isinstance(node, list):
-        return [rename_data_source(i, old, new) for i in node]
-    return node
-
-
 DEFAULT_MAX_ROWS = 1000
 
 StepItem = tuple[dict, list[tuple]]
-"""A message, with the Displays (kind, table, definition) shown after it."""
+"""A message, with the Displays (kind, table id, definition) shown after it. A Count Display has no table id."""
 
 
 @dataclass(frozen=True)
@@ -324,15 +313,17 @@ class NotebookStore:
                               (run_id, json.dumps(message))).lastrowid or 0
             ids.append(mid)
             display_ids.append([])
-            for kind, table, definition in displays:
-                cur = con.execute("INSERT INTO run_displays(message_id, kind, result_table, definition) VALUES (?,?,?,?)",
-                                  (mid, kind, table, json.dumps(definition)))
+            for kind, table_id, definition in displays:
+                # The subquery saves a Display of a table deleted meanwhile as expired.
+                cur = con.execute("INSERT INTO run_displays(message_id, kind, table_id, definition)"
+                                  " VALUES (?,?,(SELECT id FROM result_tables WHERE id=?),?)",
+                                  (mid, kind, table_id, json.dumps(definition)))
                 display_ids[-1].append(int(cur.lastrowid or 0))
         return ids, display_ids
 
     def transcript(self, run_id: str) -> list[dict]:
         """A Run's messages interleaved with its Displays, in order (no Trace):
-        {"type": "message", "message"} and {"type": "display", "display_id", "kind", "result_table", **definition}."""
+        {"type": "message", "message"} and {"type": "display", "display_id", "kind", "table_id", **definition}."""
         displays = self.displays(run_id)
         with closing(self._connect()) as con:
             rows = con.execute("SELECT id, body FROM run_messages WHERE run_id=? ORDER BY id", (run_id,)).fetchall()
@@ -360,28 +351,11 @@ class NotebookStore:
             definition = {**json.loads(row[0]), "value": value, "computed_at_ms": computed_at_ms}
             con.execute("UPDATE run_displays SET definition=? WHERE id=?", (json.dumps(definition), display_id))
 
-    def follow_rename(self, con: sqlite3.Connection, old: str, new: str) -> None:
-        """The Catalog's rename hook: point every Run Display and every Markdown Cell's embedded Display (and
-        their Chart Spec data references) at `new`, on the Catalog's connection so it commits or rolls back with
-        the registry rename."""
-        for row in con.execute("SELECT id, definition FROM run_displays WHERE result_table=?", (old,)).fetchall():
-            definition = json.dumps(rename_data_source(json.loads(row[1]), old, new))
-            con.execute("UPDATE run_displays SET result_table=?, definition=? WHERE id=?", (new, definition, row[0]))
-        for row in con.execute("SELECT id, draft FROM cells WHERE kind=? AND draft LIKE ?",
-                               (MARKDOWN, f"%{old}%")).fetchall():
-            draft = json.loads(row[1])
-            displays = rename_data_source(draft.get("displays") or [], old, new)
-            for d in displays:
-                if d.get("table") == old:
-                    d["table"] = new
-            if displays != (draft.get("displays") or []):
-                con.execute("UPDATE cells SET draft=? WHERE id=?", (json.dumps({**draft, "displays": displays}), row[0]))
-
     def displays(self, run_id: str) -> list[dict]:
-        """The Display definitions of a Run: {id, message_id, kind, result_table, **definition}."""
+        """The Display definitions of a Run: {id, message_id, kind, table_id, **definition}."""
         with closing(self._connect()) as con:
             return [{"id": r["id"], "message_id": r["message_id"], "kind": r["kind"],
-                     "result_table": r["result_table"], **json.loads(r["definition"])}
+                     "table_id": r["table_id"], **json.loads(r["definition"])}
                     for r in con.execute(
                         "SELECT d.* FROM run_displays d JOIN run_messages m ON m.id = d.message_id"
                         " WHERE m.run_id=? ORDER BY d.id", (run_id,))]

@@ -1,7 +1,8 @@
-from conftest import ScriptedLLM, add_ai_cell, add_markdown_cell, run_of, tool_call
+from conftest import ScriptedLLM, add_ai_cell, add_markdown_cell, displays_of, last_tool_result, run_of, tool_call
 
 from flood_agent.ai_cell_context import parse_system_prompt
 from flood_agent.catalog import CellRun
+from flood_agent.events import DisplayEvent, TraceLive
 from flood_agent.llm import TextChunk
 
 SQL = "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY dport ORDER BY total_bytes DESC"
@@ -28,3 +29,27 @@ async def test_an_ai_cell_run_starts_from_the_context_above_and_records_its_tabl
     assert table.name not in parse_system_prompt(first[0]["content"]).result_tables
     listed = parse_system_prompt(second[0]["content"]).result_tables
     assert f"- {table.name} (Ports): " in listed and "; from request: 'ports please'" in listed
+
+
+async def test_a_table_renamed_before_the_step_that_shows_it_is_saved_is_shown_under_its_new_name(make_agent):
+    def show_then_count(msgs):
+        table = last_tool_result(msgs)["result_table"]
+        spec = {"data": {"name": table}, "mark": "bar", "encoding": {"x": {"field": "dport", "type": "nominal"}}}
+        return [tool_call("show_table", "a", result_table=table), tool_call("show_chart", "b", vega_lite_spec=spec),
+                tool_call("run_count_query", "c", sql="SELECT COUNT(*) FROM flows", title="Flows")]
+
+    agent = await make_agent(ScriptedLLM(
+        [tool_call("run_query", sql=SQL, title="Ports")], show_then_count, [TextChunk("Done.")]))
+    nb = agent.notebooks.create_notebook()
+    cell = add_ai_cell(agent, nb, prompt="ports please", scope=("flows",))
+    shown = []
+    async for e in agent.notebooks.run_cell(nb, cell):
+        if isinstance(e, TraceLive) and e.entry.get("name") == "show_chart":  # the step's next call is under way
+            [table] = agent.tables.tables_of_cell(cell)
+            agent.tables.update(table.name, new_name="top_ports")
+        elif isinstance(e, DisplayEvent):
+            shown.append(e)
+
+    assert [(e.kind, e.result_table) for e in shown] == [("table", "top_ports"), ("chart", "top_ports")]
+    assert shown[1].spec is not None and shown[1].spec["data"] == {"url": "/api/results/top_ports/chart-rows"}
+    assert [d["result_table"] for d in displays_of(agent, nb, cell)] == ["top_ports", "top_ports", None]

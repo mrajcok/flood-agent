@@ -77,6 +77,7 @@ class _Count:
 @dataclass
 class _TableMade:
     made: ResultTableMade
+    table_id: int
     status: RunStatus = "ok"
     error = None
 
@@ -88,7 +89,7 @@ class _TableMade:
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
         name, names = self.made.result_table, [c["name"] for c in self.made.columns]
-        return [("table", name, {"columns": names})], [DisplayEvent("table", name, names)]
+        return [("table", self.table_id, {"columns": names})], [DisplayEvent("table", name, names)]
 
 
 def _refused(text: str) -> "_Failed":
@@ -238,15 +239,16 @@ class SqlCellRuns:
             except TableExpired:
                 return failure(Failed(f"The table {prior.name} expired during the run. Run the cell again."))
             t = done.table
-            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to))
+            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to), t.id)
         result = self.runner.run(sql, max_rows, title, stop)
         if not isinstance(result, ResultTableMade):
             return failure(result)
         name = result.result_table
         try:
-            self.tables.register_for(owner, name, title, result.columns, sql=sql, max_rows=max_rows,
-                                     truncated=result.truncated_to is not None, sources=result.sources)
+            table_id = self.tables.register_for(
+                owner, name, title, result.columns, sql=sql, max_rows=max_rows,
+                truncated=result.truncated_to is not None, sources=result.sources)
         except BaseException:
             self.runner.drop(name)
             raise
-        return _TableMade(result)
+        return _TableMade(result, table_id)

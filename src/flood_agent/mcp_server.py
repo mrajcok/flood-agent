@@ -13,7 +13,7 @@ import anyio.to_thread
 from mcp.server.fastmcp import Context, FastMCP
 
 from flood_agent import chart_spec, logs, queries
-from flood_agent.catalog import CatalogView, Table, TableExpired
+from flood_agent.catalog import CatalogView, Table, UnknownTable
 from flood_agent.mcp_protocol import META_ADDING, META_MAX_RESULT_ROWS, META_SCOPE, META_USER
 from flood_agent.semantic_layer_scope import telemetry_table
 from flood_agent.tool_outcome import (
@@ -123,7 +123,7 @@ LOOKUP_NOT_SHOWABLE = (
 def _live_table(catalog: CatalogView, name: str) -> Table | None:
     try:
         return catalog[name]
-    except (KeyError, TableExpired):
+    except UnknownTable:
         return None
 
 

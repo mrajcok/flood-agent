@@ -167,13 +167,6 @@ def test_a_second_refresh_while_one_runs_is_a_conflict(build_agent, web_client, 
     assert refresh(client, name).status_code == 200  # the lock is released
 
 
-def test_expired_tables_are_not_refreshable(build_agent, web_client, monkeypatch):
-    monkeypatch.setenv("FIXED_NOW_MS", "1700000003000")
-    client, agent, clock, _, (name,) = ask(build_agent, web_client, RECENT)
-    clock.ms += DAY + 1
-    assert refresh(client, name).status_code == 410
-
-
 def test_lookup_telemetry_and_unknown_tables_are_not_refreshable(build_agent, web_client):
     client, *_ = ask(build_agent, web_client, RECENT)
     client.post("/api/lookup-tables", data={"name": "watch", "rows": "ip\n10.0.0.1"})

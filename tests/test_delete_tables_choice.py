@@ -33,7 +33,7 @@ def test_deleting_a_notebook_keeps_its_tables_by_default_until_they_expire(build
     assert client.post(f"/n/{nb}/delete", follow_redirects=False).status_code == 303
     assert readable(client, first) and readable(client, second)
     clock.ms += DAY + 10_000
-    assert client.get(f"/api/results/{first}/rows").status_code == 410
+    assert client.get(f"/api/results/{first}/rows").status_code == 404
 
 
 def test_a_kept_table_is_queryable_from_another_notebook(build_agent, web_client):

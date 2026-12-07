@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 """Raise this with every change to the schema: a database of any other version is refused."""
 
 SCHEMA = """
@@ -63,7 +63,6 @@ CREATE TABLE result_tables (
   created_at INTEGER NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   columns TEXT NOT NULL DEFAULT '[]',
-  expired INTEGER NOT NULL DEFAULT 0,
   truncated INTEGER NOT NULL,
   retention_ms INTEGER NOT NULL,
   sql TEXT NOT NULL,

@@ -86,9 +86,8 @@ async def test_result_tables_expire_after_retention_from_creation_despite_later_
     llm.steps = [[TextChunk("hi")]]
     await collect(agent, "later activity", nb, scope=("flows",))  # does not extend the table's life
     clock.ms += 2
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(KeyError):
         agent.fetch_rows(name)
-    assert "expired" in str(exc.value).lower()
 
 
 async def test_querying_a_table_from_a_cell_does_not_extend_its_life(make_agent):
@@ -98,9 +97,8 @@ async def test_querying_a_table_from_a_cell_does_not_extend_its_life(make_agent)
     llm.steps = [[tool_call("run_query", sql=f"SELECT * FROM {name}", title="again")], [TextChunk("ok")]]
     await collect(agent, "use it", nb, scope=("flows",))
     clock.ms += 20
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(KeyError):
         agent.fetch_rows(name)
-    assert "expired" in str(exc.value).lower()
 
 
 @pytest.mark.tool_errors
@@ -117,7 +115,7 @@ async def test_expired_table_is_gone_from_prompt_and_unqueryable(make_agent):
     assert last_tool_result(llm.calls[3])["success"] is False
 
 
-def test_expired_display_renders_expired_and_rows_endpoint_gives_410(build_agent, web_client):
+def test_expired_display_renders_expired_and_rows_endpoint_gives_404(build_agent, web_client):
     clock = Clock()
     llm = ScriptedLLM(
         [tool_call("run_query", sql=BY_PORT, title="t")],
@@ -131,11 +129,11 @@ def test_expired_display_renders_expired_and_rows_endpoint_gives_410(build_agent
 
     clock.ms += HOUR + 1
     resp = client.get(rows_url)
-    assert resp.status_code == 410 and "expired" in resp.json()["detail"].lower()
+    assert resp.status_code == 404 and "expired" in resp.json()["detail"].lower()
 
     for suffix in ("psv", "chart-rows"):
         gone = client.get(rows_url.replace("/rows", "/" + suffix))
-        assert gone.status_code == 410 and "expired" in gone.json()["detail"].lower()
+        assert gone.status_code == 404 and "expired" in gone.json()["detail"].lower()
 
     page = client.get(f"/n/{nb}").text.split("</aside>")[1]
     assert "expired" in page.lower() and "data-rows-url" not in page
@@ -213,8 +211,6 @@ async def test_expired_table_is_dropped_when_a_new_notebook_starts_not_on_a_late
     llm.steps = [[TextChunk("ok")]]
     await collect(agent, "fresh start", scope=("flows",))
     assert name not in _physical(agent)
-    with pytest.raises(Exception, match="expired"):
-        agent.fetch_rows(name)  # dropped but still registered, so it reads as expired, not unknown
 
 
 async def test_expired_table_is_dropped_at_app_startup(make_agent, build_agent):

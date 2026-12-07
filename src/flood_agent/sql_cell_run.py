@@ -12,7 +12,7 @@ from typing import AsyncIterator, Callable
 
 from flood_agent import queries
 from flood_agent.ai_cell_context import SHOW_CELL_LABEL, SQL_CELL_LABEL, STOPPED_BELOW
-from flood_agent.catalog import Catalog, CellRun, Table, TableExpired
+from flood_agent.catalog import Catalog, CellRun, Table, UnknownTable
 from flood_agent.cell import SqlCell
 from flood_agent.events import CountEvent, DisplayEvent, Event, TurnEnd, TurnError
 from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SqlRunOutput
@@ -231,12 +231,12 @@ class SqlCellRuns:
         title = queries.shorten_sql(sql)
         if prior is not None:  # a re-run: new rows under the same name, all or nothing
             try:
-                done = self.replacement.replace(prior.name, sql, max_rows, stop=stop, rerun=Rerun(owner, title))
+                done = self.replacement.replace(prior, sql, max_rows, stop=stop, rerun=Rerun(owner, title))
             except ReplacementFailed as e:
                 return failure(e.outcome)
             except RefreshInProgress as e:
                 return failure(Failed(str(e)))
-            except TableExpired:
+            except UnknownTable:
                 return failure(Failed(f"The table {prior.name} expired during the run. Run the cell again."))
             t = done.table
             return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to), t.id)

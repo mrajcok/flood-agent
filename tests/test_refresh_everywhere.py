@@ -46,4 +46,4 @@ def test_a_refresh_from_another_notebook_leaves_ownership_and_lifecycle_alone(bu
     client.post(f"/n/{b}/delete", data={"tables": "delete_rt"})
     assert rows(client, table)["total"] == 1  # deleting B leaves it
     client.post(f"/n/{a}/delete", data={"tables": "delete_rt"})
-    assert client.get(f"/api/results/{table}/rows").status_code == 410  # deleting the creator drops it as before
+    assert client.get(f"/api/results/{table}/rows").status_code == 404  # deleting the creator drops it as before

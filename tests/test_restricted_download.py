@@ -247,7 +247,7 @@ def test_renaming_and_saving_leave_restriction_unchanged(client, agent):
 def test_a_table_with_no_record_is_restricted_and_so_is_one_made_from_it(client, agent):
     old = run_cell(client, agent, UNRESTRICTED)
     with_no_record = agent.tables[old]
-    agent.tables.record_sources(old, None)  # as when its sources could not be established
+    agent.tables.record_sources(with_no_record.id, None)  # as when its sources could not be established
     assert with_no_record.sql == UNRESTRICTED  # its query is there, and is not read again
     assert origin(client, old) == NOT_KNOWN
     assert origin(client, run_cell(client, agent, f"SELECT dport FROM {old}")) == NOT_KNOWN
@@ -272,7 +272,7 @@ def test_the_llm_is_not_told_of_restricted_columns_in_a_result_table(client, age
 
 def rerun(agent, table: str, sql: str) -> None:
     """Replace `table` with `sql`'s rows, as its SQL Cell's re-run does."""
-    agent.replacement.replace(table, sql, 50, rerun=Rerun(agent.tables[table].owner, "T"))
+    agent.replacement.replace(agent.tables[table], sql, 50, rerun=Rerun(agent.tables[table].owner, "T"))
 
 
 def test_a_sql_cell_re_run_and_a_refresh_record_the_new_rows_sources(client, agent):
@@ -295,7 +295,7 @@ def test_a_sql_cell_re_run_and_a_refresh_record_the_new_rows_sources(client, age
     assert origin(client, derived) == PLAIN
 
 
-# --- a name the registry holds is never given to new rows ----------------------------------------------------------
+# --- a name has the record of the table that holds it --------------------------------------------------------------
 
 
 @pytest.fixture
@@ -304,26 +304,47 @@ def one_second(monkeypatch):
     monkeypatch.setattr("flood_agent.queries._timestamp", lambda: "20260101_000000")
 
 
-def fail_registry_writes(agent, column: str) -> None:
-    """Make every later write of `column` in the table registry fail."""
+def fail_registry_writes(agent, write: str) -> None:
+    """Make every later `write` (DELETE, or UPDATE OF a column) to the table registry fail."""
     with closing(sqlite3.connect(agent.databases.app_db)) as con, con:
-        con.execute(f"CREATE TRIGGER fail_write BEFORE UPDATE OF {column} ON result_tables "
+        con.execute(f"CREATE TRIGGER fail_write BEFORE {write} ON result_tables "
                     "BEGIN SELECT RAISE(ABORT, 'disk full'); END")
 
 
-def test_a_dropped_tables_name_is_not_given_to_a_later_query(client, agent, llm, one_second):
-    dropped = run_cell(client, agent, UNRESTRICTED)
-    agent.tables.delete(dropped)
-    llm.steps = [[tool_call("run_query", sql="SELECT apn FROM diameter", title="t")], [TextChunk("ok")]]
-    run_ai_cell(client, agent, "networks")
-    name = last_tool_result(llm.calls[-1])["result_table"]
-    assert name != dropped
-    assert origin(client, name) == BY_DIAMETER
+def test_a_reused_name_has_the_record_of_the_table_that_took_it(client, agent):
+    agent.tables.update(run_cell(client, agent, UNRESTRICTED), "shared")
+    derived_before = run_cell(client, agent, "SELECT dport FROM shared")
+    agent.tables.delete("shared")
+    agent.tables.update(run_cell(client, agent, RESTRICTED), "shared")
+    assert origin(client, "shared") == BY_DIAMETER and psv(client, "shared").status_code == 403
+    assert origin(client, run_cell(client, agent, "SELECT apn FROM shared")) == BY_DIAMETER
+    assert origin(client, derived_before) == PLAIN
 
 
-def test_a_name_stays_taken_when_its_rows_are_dropped_but_it_cannot_be_marked_expired(client, agent, one_second):
+@pytest.mark.parametrize("gone", ["deleted", "expired"])
+def test_a_query_that_reads_a_name_while_it_changes_hands_makes_a_table_of_unknown_origin(
+        client, agent, clock, monkeypatch, gone):
+    agent.tables.update(run_cell(client, agent, UNRESTRICTED), "shared", retention_days=0.5)
+    restricted = run_cell(client, agent, RESTRICTED)
+    rename, readable, made = agent.queries.rename, agent.tables.readable(), []
+
+    def rename_then_query(old: str, new: str):  # the rows have moved; the registry does not hold the new name yet
+        rename(old, new)
+        monkeypatch.setattr(agent.tables, "readable", lambda: readable)  # as read before the name changed hands
+        made.append(run_cell_directly(agent, "SELECT apn FROM shared"))
+
+    monkeypatch.setattr(agent.queries, "rename", rename_then_query)
+    if gone == "deleted":
+        agent.tables.delete("shared")
+    else:
+        clock.ms += DAY // 2
+    agent.tables.update(restricted, "shared")
+    assert origin(client, made[0]) == NOT_KNOWN
+
+
+def test_a_name_stays_taken_when_its_rows_are_dropped_but_it_cannot_be_unregistered(client, agent, one_second):
     source = run_cell(client, agent, UNRESTRICTED)
-    fail_registry_writes(agent, "expired")
+    fail_registry_writes(agent, "DELETE")
     with pytest.raises(sqlite3.IntegrityError):
         agent.tables.delete(source)
     new = run_cell_directly(agent, RESTRICTED)
@@ -334,7 +355,7 @@ def test_a_name_stays_taken_when_its_rows_are_dropped_but_it_cannot_be_marked_ex
 
 def test_a_query_cannot_take_the_old_name_of_a_table_being_renamed(client, agent, monkeypatch, one_second):
     source = run_cell(client, agent, UNRESTRICTED)
-    fail_registry_writes(agent, "name")
+    fail_registry_writes(agent, "UPDATE OF name")
     rename, made = agent.queries.rename, []
 
     def rename_then_query(old: str, new: str):  # the rows have moved; the registry still holds the old name
@@ -594,7 +615,7 @@ def test_a_failed_replacement_leaves_the_record_as_it_was(client, agent, monkeyp
 def test_a_replacement_whose_last_write_fails_stays_restricted(client, agent, monkeypatch):
     table = run_cell(client, agent, "SELECT apn AS v FROM diameter")
 
-    def fail(name, sources):
+    def fail(table_id, sources):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(agent.tables, "record_sources", fail)

@@ -20,7 +20,9 @@ A table that SQLite removes from the compiled query and never reports, as it can
 
 Each Result Table and Saved Table records in the Table Catalog the Telemetry tables its data came from: each Telemetry table its query read, and the recorded set of each Result or Saved Table it read. A Lookup Table contributes nothing. If any contribution is unknown, the whole record is unknown, which is not the same as no sources. The record is written by every path that makes rows (SQL Cell Runs, AI Cell queries and Refresh) and is never recomputed from stored SQL, so it outlives the tables it came from.
 
-**A name has one record.** A query's new table is never given a name the Table Catalog holds, for a live table or an expired one: the name is chosen while the query holds the write lock on the results database, so no table can be made, renamed or dropped meanwhile. Registering a held name is refused, and leaves that name's record unknown.
+**One record per table, and a name is held by one table at a time.** Deleting a table, or sweeping an expired one, drops its rows from the results database and then removes its record, which frees the name. A live table's name is never given to another. A query's new table is given a generated name that neither the Table Catalog nor the results database holds, chosen while the query holds the write lock on the results database. Registering a held name is refused, and leaves that name's record unknown.
+
+**Reusing a name is safe.** A query holds the results database's write lock until its sources are established, and a deletion or rename changes that database first, so no name changes hands under a running query. Between a rename's two writes the new name has rows but no record (a table past its Retention that held it is removed before the first), so a query that reads it then records unknown sources. A replacement's query runs outside the Table Catalog's lock, so before the swap it confirms, under the lock, that the name still belongs to the same table (by id); if not, the new rows are dropped. A Display refers to its table by id, so it never shows another that took the name.
 
 **The rows read and the record go together.** The record is established inside the transaction that made the rows, whose lock stops any source being replaced meanwhile. While a table is being replaced, its visible record covers both the old rows and the new ones. A download checks the record and starts reading the rows while it holds the Table Catalog's lock, which a replacement, rename or deletion also takes, so no other table's rows can come to be under the name in between.
 
@@ -39,5 +41,4 @@ A table is restricted if its record is unknown, names a Telemetry table that has
 
 - Flexibility is traded for safety: any query that reads `diameter`, even a count by command code, downloads encrypted only, as does the `flows_subscriber_join` metric.
 - Lookup Tables are not inspected, so identifiers a User pasted into one do not restrict what is queried from it alone.
-- Tables registered before sources were recorded have an unknown record, so they download encrypted only. A Refresh records the new rows' sources.
 - Ocient is not SQLite. The same rule can use Ocient's record of the tables each query read; until that exists, the sources of results there are unknown.

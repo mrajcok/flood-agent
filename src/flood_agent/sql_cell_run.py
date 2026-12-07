@@ -15,11 +15,12 @@ from flood_agent.ai_cell_context import SHOW_CELL_LABEL, SQL_CELL_LABEL, STOPPED
 from flood_agent.catalog import Catalog, CellRun, Table, TableExpired
 from flood_agent.cell import SqlCell
 from flood_agent.events import CountEvent, DisplayEvent, Event, TurnEnd, TurnError
-from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
+from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SqlRunOutput
 from flood_agent.queries import QueryRunner
 from flood_agent.show_commands import ShowFailed, run_show
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
 from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped, query_metadata
+from flood_agent.trace import elapsed_ms
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -27,9 +28,8 @@ SHOW_ROWS_TO_AI = 100  # how many rows of a SHOW Cell's result an AI Cell below 
 CRASHED = "The query could not be run."
 
 
-# What the blocking part of a Run ended with. Each knows the Run's status, how it is saved with the Run (a stored
-# format the page and saved Notebooks read: keep its keys), how it reads to the AI Cells below, and what it shows:
-# the Displays saved with the Run and the events streamed before the end.
+# What the blocking part of a Run ended with. Each knows the Run's status, how it is saved with the Run, how it
+# reads to the AI Cells below, and what it shows: the Displays saved with the Run and the events streamed before the end.
 
 _Shown = tuple[list[tuple], list[Event]]
 
@@ -38,13 +38,11 @@ _Shown = tuple[list[tuple], list[Event]]
 class _ShowRows:
     columns: list[str]
     rows: list[list]
-    command: str
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:
-        return {"columns": self.columns, "rows": self.rows, "row_count": len(self.rows),
-                "command": self.command}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(row_count=len(self.rows), show_output={"columns": self.columns, "rows": self.rows})
 
     def detail(self) -> str:
         """The columns and up to SHOW_ROWS_TO_AI rows, with a note when rows were left out."""
@@ -54,7 +52,7 @@ class _ShowRows:
             lines.append(f"(first {SHOW_ROWS_TO_AI} of {len(self.rows)} rows; the other rows were left out)")
         return "\n".join(lines)
 
-    def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:  # the rows are in the saved result
+    def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:  # the rows are in the saved output
         return [], []
 
 
@@ -64,8 +62,8 @@ class _Count:
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:
-        return {"count": self.value}
+    def saved(self) -> SqlRunOutput:  # the number is in the Display
+        return SqlRunOutput()
 
     def detail(self) -> str:
         return f"Count: {self.value}"
@@ -82,9 +80,8 @@ class _TableMade:
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:  # the columns are the table's, not the Run's
-        return {"table": self.made.result_table, "row_count": self.made.row_count,
-                "truncated_to": self.made.truncated_to}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(row_count=self.made.row_count)
 
     def detail(self) -> str:
         return f"Query Metadata: {json.dumps(query_metadata(self.made))}"
@@ -105,8 +102,8 @@ class _Failed:
     raw_error: str  # for the user, and logged
     status: RunStatus = "failed"
 
-    def saved(self) -> dict:  # the value-free error is the Run's
-        return {"raw_error": self.raw_error}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(raw_error=self.raw_error)
 
     def detail(self) -> str:
         return f"Failed: {self.error}"
@@ -120,8 +117,8 @@ class _Stopped:
     status: RunStatus = "stopped"
     error = None
 
-    def saved(self) -> dict:
-        return {}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput()
 
     def detail(self) -> str:
         return STOPPED_BELOW
@@ -156,7 +153,7 @@ class SqlCellRuns:
         max_rows, command = settings.max_rows, settings.command
         own = [t for t in self.tables.tables_of_cell(cell_id) if t.kind == "result"]
         prior = own[-1] if own else None  # the newest
-        run_id = self._store.start_run(cell_id, statement, settings.stored(), "")
+        run_id = self._store.start_run(cell_id, statement, settings.stored(), None)
         stop = threading.Event()
         work = asyncio.ensure_future(asyncio.to_thread(
             self._execute, sql, max_rows, stop, prior, CellRun(cell_id, run_id), command, table))
@@ -176,14 +173,13 @@ class SqlCellRuns:
                 raise
         finally:
             self._running.pop(cell_id, None)
-        elapsed_s = round(time.monotonic() - started, 3)
+        took_ms = elapsed_ms(started)
 
         label = f"{SHOW_CELL_LABEL} {statement}" if command else f"{SQL_CELL_LABEL} {sql}"
         displays, events = outcome.shown(sql, self.clock)
         # The message is stored once, so what AI Cells below are sent is frozen at this Run.
-        self._store.add_step(run_id, [({"role": "user", "content": f"{label}\n{outcome.detail()}"}, displays)])
-        self._store.save_result(run_id, outcome.saved() | {"elapsed_s": elapsed_s})
-        self._store.finish_run(run_id, outcome.status, outcome.error)
+        message = {"role": "user", "content": f"{label}\n{outcome.detail()}"}
+        self._store.finish_sql_run(run_id, (message, displays), outcome.saved(), took_ms, outcome.status, outcome.error)
         for event in events:
             yield event
         yield TurnEnd()
@@ -215,7 +211,7 @@ class SqlCellRuns:
             except ShowFailed as e:
                 log.warning("SQL Cell %s failed: %s", owner.cell_id, e)
                 return _refused(str(e))
-            return _ShowRows(names, rows, command)
+            return _ShowRows(names, rows)
 
         def failure(outcome: Failed | Stopped) -> _Outcome:
             if isinstance(outcome, Stopped):

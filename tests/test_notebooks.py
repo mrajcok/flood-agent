@@ -60,7 +60,6 @@ async def test_a_run_records_what_ran_settings_status_answer_and_trace(make_agen
     assert r["started_at"] <= r["finished_at"]
     assert [m["content"] for m in r["messages"]] == ["hi", "Hello."]
     assert r["trace"]["entries"][0]["kind"] == "llm_step"
-    assert r["context_tokens"] == 100
 
     # editing the Draft does not touch the Run; a new Run replaces it, under a new id
     agent.notebooks.save_draft(nb, cell, replace(agent.notebooks.cell(nb, cell).draft, prompt="again"))
@@ -144,7 +143,7 @@ async def test_the_last_settings_run_are_those_of_the_most_recently_started_run(
 def test_finishing_a_run_as_failed_needs_an_error_and_no_other_status_may_have_one(tmp_path):
     store = NotebookStore(tmp_path / "app.db")
     cell = store.add_ai_cell(store.create_notebook(), {"prompt": "q"})
-    run_id = store.start_run(cell, "q", {}, "")
+    run_id = store.start_run(cell, "q", {}, None)
     with pytest.raises(ValueError):
         store.finish_run(run_id, "failed")
     for status in ("ok", "stopped"):

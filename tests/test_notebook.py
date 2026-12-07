@@ -203,7 +203,7 @@ def test_a_cell_can_be_added_holding_a_given_draft_of_its_kind(notebook_parts):
 
 def finish(parts, cell, prompt: str, settings: dict) -> str:
     """Record a finished Run of the Cell with these settings, as a Run module would; returns its id."""
-    run_id = parts.store.start_run(cell, prompt, settings, "")
+    run_id = parts.store.start_run(cell, prompt, settings, None)
     parts.store.finish_run(run_id, "ok")
     return run_id
 

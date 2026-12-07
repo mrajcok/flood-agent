@@ -90,6 +90,8 @@ def test_a_sql_cell_says_refreshed_when_its_table_was_refreshed_elsewhere(build_
 
     foot = client.get(f"/n/{nb}/cells/{cell}").text.split('class="cell-foot sql-status"')[1]
     assert "refreshed <time" in foot
+    agent.tables.update(table.name, new_name="top_ports")
+    assert client.get(f"/n/{nb}/cells/{cell}").text.split('class="cell-foot sql-status"')[1] == foot
     assert latest_run(agent, nb, cell)["number"] == 1
 
 

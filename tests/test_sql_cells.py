@@ -65,8 +65,7 @@ async def test_a_select_runs_without_the_llm_into_a_table_shown_as_a_display(bui
     assert display.result_table == table.name and table.name.startswith("rt_")
     assert table.owner == CellRun(cell, r["id"])
     assert table.title == "SELECT dport, SUM(bytes) AS total_bytes FROM flows GROUP BY…"  # the shortened SQL
-    assert r["result"]["row_count"] == 2 and r["result"]["truncated_to"] == 2
-    assert r["result"]["elapsed_s"] >= 0 and r["result"]["table"] == table.name
+    assert r["row_count"] == 2 and table.truncated_to == 2
     assert len(rows_of(agent, table.name)) == 2
     assert [d["result_table"] for d in displays_of(agent, nb, cell)] == [table.name]
 
@@ -79,7 +78,7 @@ async def test_a_bare_count_gives_a_count_display_and_no_table(build_agent):
 
     [count] = [e for e in events if isinstance(e, CountEvent)]
     r = run_of(agent, nb, 0)
-    assert count.value > 0 and r["result"]["count"] == count.value
+    assert count.value > 0
     assert agent.tables.tables_of_run(cell, r["id"]) == []
     [d] = displays_of(agent, nb, cell)
     assert d["kind"] == "count" and d["value"] == count.value
@@ -92,7 +91,7 @@ async def test_a_count_shaped_query_returning_many_rows_falls_back_to_a_table(bu
     events = await run(agent, nb, cell)
 
     assert [e for e in events if isinstance(e, DisplayEvent)] and not [e for e in events if isinstance(e, CountEvent)]
-    assert run_of(agent, nb, 0)["status"] == "ok" and run_of(agent, nb, 0)["result"].get("count") is None
+    assert run_of(agent, nb, 0)["status"] == "ok"
     assert len(rows_of(agent, table_of(agent, nb, 0).name)) > 1
 
 
@@ -195,8 +194,6 @@ async def test_a_client_that_leaves_mid_query_abandons_it_and_the_run_is_stopped
 
 
 async def test_what_is_saved_with_the_run_and_sent_below_keeps_its_exact_shape(build_agent):
-    """These are stored formats: the page and saved Notebooks read the result, and AI Cells below were sent the
-    message. The expected values were taken from the code before the SQL Cell Run module existed."""
     agent = build_agent(ScriptedLLM())
     nb = agent.notebooks.create_notebook()
     table_cell = add_sql_cell(agent, nb, sql="SELECT dport FROM flows ORDER BY dport", max_rows=2)
@@ -206,13 +203,12 @@ async def test_what_is_saved_with_the_run_and_sent_below_keeps_its_exact_shape(b
 
     def saved(index):
         run_ = run_of(agent, nb, index)
-        result = dict(run_["result"])
-        assert result.pop("elapsed_s") >= 0
-        return list(result.items()), run_["messages"][-1]["content"]
+        assert run_["elapsed_ms"] >= 0 and run_["raw_error"] is None
+        return run_["row_count"], run_["show_output"], run_["messages"][-1]["content"]
 
     name = table_of(agent, nb, 0).name
     assert saved(0) == (
-        [("table", name), ("row_count", 2), ("truncated_to", 2)],
+        2, None,
         "[SQL Cell, run by the user] SELECT dport FROM flows ORDER BY dport\nQuery Metadata: "
         f'{{"result_table": "{name}", "columns": [{{"name": "dport", "type": "INT"}}], "row_count": 2, "truncated_to": 2}}',
     )
@@ -221,8 +217,7 @@ async def test_what_is_saved_with_the_run_and_sent_below_keeps_its_exact_shape(b
                ("bytes", "INTEGER"), ("pkts", "INTEGER")]
     rows = [[n, t, i] for i, (n, t) in enumerate(columns, 1)]
     assert saved(1) == (
-        [("columns", ["column_name", "data_type", "ordinal_position"]), ("rows", rows),
-         ("row_count", 11), ("command", "DESCRIBE TABLE")],
+        11, {"columns": ["column_name", "data_type", "ordinal_position"], "rows": rows},
         "[SHOW Cell, run by the user] DESCRIBE TABLE flows\ncolumn_name | data_type | ordinal_position\n"
         + "\n".join(f"{n} | {t} | {i}" for n, t, i in rows),
     )
@@ -256,11 +251,11 @@ async def test_only_a_count_that_passed_the_count_form_check_reaches_the_ai_cell
     ai = add_ai_cell(agent, nb, prompt="q")
     for c in (counted, grouped):
         await run(agent, nb, c)
-    value = run_of(agent, nb, 0)["result"]["count"]
+    [count] = displays_of(agent, nb, counted)
     await run(agent, nb, ai)
 
     first, second = llm.calls[0][1]["content"], llm.calls[0][2]["content"]
-    assert f"Count: {value}" in first and "Count:" not in second and "row_count" in second
+    assert f"Count: {count['value']}" in first and "Count:" not in second and "row_count" in second
 
 
 async def test_the_user_sees_the_raw_error_the_ai_cell_below_the_value_free_one_and_a_warning_is_logged(make_agent, caplog, tmp_path):
@@ -276,9 +271,8 @@ async def test_the_user_sees_the_raw_error_the_ai_cell_below_the_value_free_one_
     await run(agent, nb, ai)
 
     r = run_of(agent, nb, 0)
-    assert r["status"] == "failed" and "nosuchcolumn_7" in r["result"]["raw_error"]
-    assert r["error"] and "nosuchcolumn_7" not in r["error"]  # the Run keeps the value-free one
-    assert "status" not in r["result"] and "error" not in r["result"]  # each said once, on the Run
+    assert r["status"] == "failed" and "nosuchcolumn_7" in r["raw_error"]
+    assert r["error"] and "nosuchcolumn_7" not in r["error"]
     seen = llm.calls[0][1]["content"]
     assert seen.startswith("[SQL Cell, run by the user] SELECT * FROM results.nosuchcolumn_7")
     assert f"Failed: {r['error']}" in seen
@@ -382,7 +376,7 @@ async def test_a_table_swept_during_a_re_run_fails_the_cell_telling_the_user_to_
 
     run_ = run_of(agent, nb, 0)
     assert run_["status"] == "failed"
-    assert "expired during the run" in run_["result"]["raw_error"] and "run the cell again" in run_["result"]["raw_error"].lower()
+    assert "expired during the run" in run_["raw_error"] and "run the cell again" in run_["raw_error"].lower()
     assert agent.tables.names() == []  # no new table was made in its place
 
 
@@ -443,8 +437,21 @@ async def test_a_re_run_while_its_table_is_being_refreshed_fails_saying_so(build
         refresh.join(5)
 
     run_ = run_of(agent, nb, 0)
-    assert run_["status"] == "failed" and "already being replaced" in run_["result"]["raw_error"]
+    assert run_["status"] == "failed" and "already being replaced" in run_["raw_error"]
     assert agent.tables.names() == [name]
+
+
+async def test_a_run_that_cannot_be_saved_whole_saves_none_of_its_output(build_agent):
+    agent = build_agent(ScriptedLLM())
+    nb = agent.notebooks.create_notebook()
+    cell = add_sql_cell(agent, nb, sql="SELECT COUNT(*) FROM flows")
+    with contextlib.closing(sqlite3.connect(agent.databases.app_db)) as con, con:
+        con.execute("CREATE TRIGGER no_finish BEFORE UPDATE OF status ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+
+    with pytest.raises(sqlite3.IntegrityError, match="disk full"):
+        await run(agent, nb, cell)
+
+    assert agent.notebooks.run_transcript(nb, cell) == []
 
 
 async def test_the_frozen_message_for_a_count_a_failure_and_a_stop(build_agent):
@@ -463,8 +470,8 @@ async def test_the_frozen_message_for_a_count_a_failure_and_a_stop(build_agent):
     def message(index):
         return run_of(agent, nb, index)["messages"][-1]["content"]
 
-    value = run_of(agent, nb, 0)["result"]["count"]
-    assert message(0) == f"[SQL Cell, run by the user] SELECT COUNT(*) FROM flows\nCount: {value}"
+    [shown] = displays_of(agent, nb, count)
+    assert message(0) == f"[SQL Cell, run by the user] SELECT COUNT(*) FROM flows\nCount: {shown['value']}"
     assert message(1) == "[SQL Cell, run by the user] SELECT 1; SELECT 2\nFailed: Only a single read-only SELECT statement is allowed."
     assert message(2) == f"[SQL Cell, run by the user] {SLOW}\n(stopped by the user)"
 

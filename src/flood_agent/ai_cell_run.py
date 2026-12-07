@@ -45,7 +45,7 @@ from flood_agent.tool_outcome import (
     decode,
     project,
 )
-from flood_agent.trace import TraceBuilder, context_tokens
+from flood_agent.trace import TraceBuilder
 
 ClientFactory = Callable[[str], LLMClient]
 """Gives the client that runs a model id: the real OpenRouter client (made lazily, reused) or a scripted fake."""
@@ -293,16 +293,12 @@ class AiCellRuns:
         except Exception as e:
             status, error = "failed", await self._record_failure(history, active, trace, e)
         finished = trace.finish()
-        self._save_trace(run, finished)
-        self._store.finish_run(run.run_id, status, error)
+        self._store.finish_run(run.run_id, status, error, finished)
         await queue.put(TraceReady(finished))
 
     def _record(self, history: list[dict], run: CellRun, message: dict, adds: tuple[str, ...] = ()) -> None:
         history.append(message)
         self._store.add_message(run.run_id, message, adds)
-
-    def _save_trace(self, run: CellRun, trace: dict) -> None:
-        self._store.save_trace(run.run_id, trace, context_tokens(trace))
 
     def _record_stop(self, history: list[dict], active: _ActiveRun, live: _LiveStep, trace: TraceBuilder) -> None:
         """The Run was stopped: keep the text of the step in progress, and say so, in the page,

@@ -72,8 +72,7 @@ def listed_result_tables(
 
 def stale_cells(cells: list[dict]) -> set[str]:
     """The ids of the AI Cells that are Stale: the context each would be sent now differs from the one its latest
-    Run was sent. SQL Cells (which store no fingerprint), cells that never ran, cells still running and Runs with
-    no stored fingerprint are never Stale."""
+    Run was sent. SQL Cells, cells that never ran and cells still running are never Stale."""
     return {cell["id"] for i, cell in enumerate(cells) if is_stale(cell, cells[:i])}
 
 

@@ -348,6 +348,19 @@ def test_deleting_a_notebook_drops_its_rt_tables_only_when_asked(notebook_parts,
     assert not parts.store.exists(nb) and live(parts, cell) == kept
 
 
+def test_a_failure_while_deleting_a_notebook_keeps_all_of_its_cells(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cells = [sql_cell(parts, nb), sql_cell(parts, nb)]
+    with closing(sqlite3.connect(parts.tables.path)) as con, con:
+        con.execute("CREATE TRIGGER fail_second BEFORE DELETE ON cells WHEN OLD.position = 1 "
+                    "BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    with pytest.raises(sqlite3.Error):
+        nbs.delete_notebook(nb)
+    assert ids(parts, nb) == cells
+
+
 def unreadable_results_database(parts) -> None:
     """Make dropping a table fail: the results database's path is a directory."""
     if parts.results_db.exists():

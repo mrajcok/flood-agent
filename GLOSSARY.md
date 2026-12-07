@@ -109,7 +109,7 @@ A Cell of notes, rendered as Markdown, that can embed live table and chart Displ
 _Avoid_: Note cell, text cell
 
 **SQL Cell**:
-A Cell holding a SELECT or WITH query the user wrote, or a SHOW or DESCRIBE TABLE command picked from a drop-down, Run without the LLM. A query makes a Result Table (or, if it is a bare count, a Count Display); SHOW and DESCRIBE output is kept with the Run and makes no table. A SQL Cell is never stale.
+A Cell holding a SELECT or WITH query the user wrote, or a SHOW or DESCRIBE TABLE command picked from a drop-down, Run without the LLM. A query makes a Result Table (or, if it is a bare count, a Count Display); SHOW and DESCRIBE output is kept with the Run and makes no table. Running the Cell's query again replaces its own Result Table under the same name, even if Runs in between made no table; it never replaces a Saved Table. A SQL Cell is never stale.
 _Avoid_: Query cell, code cell
 
 **AI Cell**:

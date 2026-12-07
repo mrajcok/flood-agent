@@ -1,4 +1,4 @@
-"""SQL Cell Runs, without the LLM. A re-run puts new rows under the latest Run's own table (ADR 0006). The message AI
+"""SQL Cell Runs, without the LLM. A re-run puts new rows under the Cell's own table (ADR 0006). The message AI
 Cells below are sent is frozen at the Run and carries only Query Metadata, never rows (ADR 0001)."""
 
 import asyncio
@@ -154,8 +154,8 @@ class SqlCellRuns:
         cell_id, sql, table, statement = cell.id, cell.draft.sql, cell.draft.table, cell.statement
         settings = cell.run_settings
         max_rows, command = settings.max_rows, settings.command
-        last = cell.run  # the table a re-run replaces: the latest Run's own Result Table, if still live; never a Saved Table
-        prior = next((t for t in (self.tables.tables_of_run(cell_id, last.id) if last else []) if t.kind == "result"), None)
+        own = [t for t in self.tables.tables_of_cell(cell_id) if t.kind == "result"]
+        prior = own[-1] if own else None  # the newest
         run_id = self._store.start_run(cell_id, statement, settings.stored(), "")
         stop = threading.Event()
         work = asyncio.ensure_future(asyncio.to_thread(

@@ -1,10 +1,8 @@
 <div class="display" data-rows-url="{{ rows_url }}" data-psv-url="{{ psv_url }}" data-options-url="{{ options_url }}"
-     @table-renamed="follow($event.detail.old, $event.detail.name)" @table-expired="expired = true; loaded = false" @table-refreshed="page = 1; load()"
+     @table-renamed.window="follow($event.detail)" @table-expired="expired = true; loaded = false" @table-refreshed="page = 1; load()"
      x-data="{ urls: {},
-               follow(old, name) {
-                 // A rename (in the name header) changes the table's name in every URL; pages, sorting and downloads use the new one.
-                 const from = '/api/results/' + encodeURIComponent(old) + '/', to = '/api/results/' + encodeURIComponent(name) + '/';
-                 for (const k of Object.keys(this.urls)) this.urls[k] = this.urls[k].replace(from, to);
+               follow(rename) {
+                 for (const k of Object.keys(this.urls)) this.urls[k] = followRename(this.urls[k], rename);  /* static/table_name.js */
                },
                columns: [], rows: [], formats: {}, total: 0, truncatedTo: null, page: 1, pageSize: 20,
                sort: null, dir: 'asc', loads: 0, loaded: false, error: false, expired: false,

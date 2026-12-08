@@ -247,6 +247,7 @@
                  const r = await fetch('/n/{{ notebook_id }}/cells/{{ cell.id }}/copy-to-markdown', { method: 'POST', body });
                  if (!r.ok) { this.error = ((await r.json().catch(() => ({}))).detail) || 'Could not copy.'; return; }
                  this.offer = false;
+                 for (const t of this.tables) if ((this.names[t] || '').trim()) this.$dispatch('table-renamed', { old: t, name: this.names[t].trim() });
                  const block = this.$root.closest('.cellblock');
                  block.insertAdjacentHTML('afterend', await r.text());
                  htmx.process(block.nextElementSibling);

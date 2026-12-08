@@ -34,6 +34,31 @@ def test_copy_offers_to_save_then_embeds_live_displays_that_follow_the_rename(li
     expect(page.locator(".cellblock.ai .table-name .name").first).to_have_text("top_ports")  # the AI Cell followed too
 
 
+def test_every_open_display_of_a_table_follows_its_rename(live_page, build_agent):
+    page = ran_page(live_page, build_agent)
+    ai, md = page.locator(".cellblock.ai"), page.locator(".cellblock.markdown")
+    page.get_by_role("button", name="Copy to Markdown Cell").click()
+    offer = page.get_by_role("group", name="Save tables")
+    offer.locator("input").fill("top_ports")
+    offer.get_by_role("button", name="Copy").click()
+    names = page.locator(".display .table-name .name")
+    expect(names).to_have_text(["top_ports"] * 4)  # saving it renamed it: a table and a chart in each Cell
+    expect(ai.locator(".table-name .expires").first).to_have_text("expires in 30d")
+
+    md.locator(".table-name .edit").first.click()
+    md.get_by_label("Table name (SQL)").first.fill("busy_ports")
+    md.get_by_role("button", name="Save", exact=True).first.click()
+    expect(names).to_have_text(["busy_ports"] * 4)
+
+    ai.locator(".display th").first.click()
+    expect(ai.locator(".display th").first).to_have_attribute("aria-sort", "ascending")
+    chart = ai.locator(".display.chart")
+    with page.expect_response("**/api/results/busy_ports/chart-rows") as rows:
+        chart.get_by_role("button", name="Refresh").click()
+    assert rows.value.ok
+    expect(page.get_by_text("this result has been deleted").locator("visible=true")).to_have_count(0)
+
+
 def test_a_deleted_table_shows_expired_in_the_embedded_display(live_page, build_agent):
     page = ran_page(live_page, build_agent)
     page.get_by_role("button", name="Copy to Markdown Cell").click()

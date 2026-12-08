@@ -1,5 +1,4 @@
-from conftest import DAY, ScriptedLLM
-from test_result_table_settings import shown_table
+from conftest import ScriptedLLM
 from test_show_tables import two_notebooks_with_tables
 
 
@@ -22,11 +21,3 @@ def test_telemetry_lookup_and_unknown_tables_are_not_found(build_agent, web_clie
 
     for name in ("flows", "lookup_watch", "nope"):
         assert client.get(f"/api/tables/{name}/display").status_code == 404
-
-
-def test_an_expired_table_is_gone(build_agent, web_client):
-    client, clock, name = shown_table(build_agent, web_client)
-    clock.ms += DAY + 1
-
-    r = client.get(f"/api/tables/{name}/display")
-    assert r.status_code == 410 and "expired" in r.json()["detail"].lower()

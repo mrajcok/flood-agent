@@ -1,4 +1,4 @@
-"""SQL Cell Runs, without the LLM. A re-run puts new rows under the latest Run's own table (ADR 0006). The message AI
+"""SQL Cell Runs, without the LLM. A re-run puts new rows under the Cell's own table (ADR 0006). The message AI
 Cells below are sent is frozen at the Run and carries only Query Metadata, never rows (ADR 0001)."""
 
 import asyncio
@@ -10,16 +10,17 @@ import time
 from dataclasses import dataclass
 from typing import AsyncIterator, Callable
 
-from flood_agent import queries, table_names
+from flood_agent import queries
 from flood_agent.ai_cell_context import SHOW_CELL_LABEL, SQL_CELL_LABEL, STOPPED_BELOW
-from flood_agent.catalog import Catalog, CellRun, Table, TableExpired
+from flood_agent.catalog import Catalog, CellRun, Table, UnknownTable
 from flood_agent.cell import SqlCell
 from flood_agent.events import CountEvent, DisplayEvent, Event, TurnEnd, TurnError
-from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus
+from flood_agent.notebook_store import COUNT_KIND, NotebookStore, RunStatus, SavedDisplay, SqlRunOutput
 from flood_agent.queries import QueryRunner
 from flood_agent.show_commands import ShowFailed, run_show
 from flood_agent.table_replacement import RefreshInProgress, ReplacementFailed, Rerun, TableReplacement
 from flood_agent.tool_outcome import Counted, Failed, ResultTableMade, Stopped, query_metadata
+from flood_agent.trace import elapsed_ms
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -27,24 +28,21 @@ SHOW_ROWS_TO_AI = 100  # how many rows of a SHOW Cell's result an AI Cell below 
 CRASHED = "The query could not be run."
 
 
-# What the blocking part of a Run ended with. Each knows the Run's status, how it is saved with the Run (a stored
-# format the page and saved Notebooks read: keep its keys), how it reads to the AI Cells below, and what it shows:
-# the Displays saved with the Run and the events streamed before the end.
+# What the blocking part of a Run ended with. Each knows the Run's status, how it is saved with the Run, how it
+# reads to the AI Cells below, and what it shows: the Displays saved with the Run and the events streamed before the end.
 
-_Shown = tuple[list[tuple], list[Event]]
+_Shown = tuple[list[SavedDisplay],list[Event]]
 
 
 @dataclass
 class _ShowRows:
     columns: list[str]
     rows: list[list]
-    command: str
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:
-        return {"columns": self.columns, "rows": self.rows, "row_count": len(self.rows),
-                "command": self.command}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(row_count=len(self.rows), show_output={"columns": self.columns, "rows": self.rows})
 
     def detail(self) -> str:
         """The columns and up to SHOW_ROWS_TO_AI rows, with a note when rows were left out."""
@@ -54,7 +52,7 @@ class _ShowRows:
             lines.append(f"(first {SHOW_ROWS_TO_AI} of {len(self.rows)} rows; the other rows were left out)")
         return "\n".join(lines)
 
-    def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:  # the rows are in the saved result
+    def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:  # the rows are in the saved output
         return [], []
 
 
@@ -64,34 +62,34 @@ class _Count:
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:
-        return {"count": self.value}
+    def saved(self) -> SqlRunOutput:  # the number is in the Display
+        return SqlRunOutput()
 
     def detail(self) -> str:
         return f"Count: {self.value}"
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
         computed, title = clock(), queries.shorten_sql(sql)
-        display = (COUNT_KIND, None, {"title": title, "value": self.value, "sql": sql, "computed_at_ms": computed})
-        return [display], [CountEvent(title, self.value, sql, computed)]
+        definition = {"title": title, "value": self.value, "sql": sql, "computed_at_ms": computed}
+        return [SavedDisplay(COUNT_KIND, None, definition)],[CountEvent(title, self.value, sql, computed)]
 
 
 @dataclass
 class _TableMade:
     made: ResultTableMade
+    table_id: int
     status: RunStatus = "ok"
     error = None
 
-    def saved(self) -> dict:  # the columns are the table's, not the Run's
-        return {"table": self.made.result_table, "row_count": self.made.row_count,
-                "truncated_to": self.made.truncated_to}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(row_count=self.made.row_count)
 
     def detail(self) -> str:
         return f"Query Metadata: {json.dumps(query_metadata(self.made))}"
 
     def shown(self, sql: str, clock: Callable[[], int]) -> _Shown:
         name, names = self.made.result_table, [c["name"] for c in self.made.columns]
-        return [("table", name, {"columns": names})], [DisplayEvent("table", name, names)]
+        return [SavedDisplay("table", self.table_id, {"columns": names})], [DisplayEvent("table", name, names)]
 
 
 def _refused(text: str) -> "_Failed":
@@ -105,8 +103,8 @@ class _Failed:
     raw_error: str  # for the user, and logged
     status: RunStatus = "failed"
 
-    def saved(self) -> dict:  # the value-free error is the Run's
-        return {"raw_error": self.raw_error}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput(raw_error=self.raw_error)
 
     def detail(self) -> str:
         return f"Failed: {self.error}"
@@ -120,8 +118,8 @@ class _Stopped:
     status: RunStatus = "stopped"
     error = None
 
-    def saved(self) -> dict:
-        return {}
+    def saved(self) -> SqlRunOutput:
+        return SqlRunOutput()
 
     def detail(self) -> str:
         return STOPPED_BELOW
@@ -154,9 +152,9 @@ class SqlCellRuns:
         cell_id, sql, table, statement = cell.id, cell.draft.sql, cell.draft.table, cell.statement
         settings = cell.run_settings
         max_rows, command = settings.max_rows, settings.command
-        last = cell.run  # the table a re-run replaces: the latest Run's own Result Table, if still live; never a Saved Table
-        prior = next((t for t in (self.tables.tables_of_run(cell_id, last.id) if last else []) if t.kind == "result"), None)
-        run_id = self._store.start_run(cell_id, statement, settings.stored(), "")
+        own = [t for t in self.tables.tables_of_cell(cell_id) if t.kind == "result"]
+        prior = own[-1] if own else None  # the newest
+        run_id = self._store.start_run(cell_id, statement, settings.stored(), None)
         stop = threading.Event()
         work = asyncio.ensure_future(asyncio.to_thread(
             self._execute, sql, max_rows, stop, prior, CellRun(cell_id, run_id), command, table))
@@ -176,14 +174,13 @@ class SqlCellRuns:
                 raise
         finally:
             self._running.pop(cell_id, None)
-        elapsed_s = round(time.monotonic() - started, 3)
+        took_ms = elapsed_ms(started)
 
         label = f"{SHOW_CELL_LABEL} {statement}" if command else f"{SQL_CELL_LABEL} {sql}"
         displays, events = outcome.shown(sql, self.clock)
         # The message is stored once, so what AI Cells below are sent is frozen at this Run.
-        self._store.add_step(run_id, [({"role": "user", "content": f"{label}\n{outcome.detail()}"}, displays)])
-        self._store.save_result(run_id, outcome.saved() | {"elapsed_s": elapsed_s})
-        self._store.finish_run(run_id, outcome.status, outcome.error)
+        message = {"role": "user", "content": f"{label}\n{outcome.detail()}"}
+        self._store.finish_sql_run(run_id, (message, displays), outcome.saved(), took_ms, outcome.status, outcome.error)
         for event in events:
             yield event
         yield TurnEnd()
@@ -215,7 +212,7 @@ class SqlCellRuns:
             except ShowFailed as e:
                 log.warning("SQL Cell %s failed: %s", owner.cell_id, e)
                 return _refused(str(e))
-            return _ShowRows(names, rows, command)
+            return _ShowRows(names, rows)
 
         def failure(outcome: Failed | Stopped) -> _Outcome:
             if isinstance(outcome, Stopped):
@@ -234,23 +231,24 @@ class SqlCellRuns:
         title = queries.shorten_sql(sql)
         if prior is not None:  # a re-run: new rows under the same name, all or nothing
             try:
-                done = self.replacement.replace(prior.name, sql, max_rows, stop=stop, rerun=Rerun(owner, title))
+                done = self.replacement.replace(prior, sql, max_rows, stop=stop, rerun=Rerun(owner, title))
             except ReplacementFailed as e:
                 return failure(e.outcome)
             except RefreshInProgress as e:
                 return failure(Failed(str(e)))
-            except TableExpired:
+            except UnknownTable:
                 return failure(Failed(f"The table {prior.name} expired during the run. Run the cell again."))
             t = done.table
-            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to))
+            return _TableMade(ResultTableMade(t.name, t.columns, done.row_count, t.truncated_to), t.id)
         result = self.runner.run(sql, max_rows, title, stop)
         if not isinstance(result, ResultTableMade):
             return failure(result)
         name = result.result_table
         try:
-            self.tables.register_for(owner, name, title, result.columns, table_names.SQL_CELL_REQUEST,
-                                     result.truncated_to, sql=sql, max_rows=max_rows, sources=result.sources)
+            table_id = self.tables.register_for(
+                owner, name, title, result.columns, sql=sql, max_rows=max_rows,
+                truncated=result.truncated, sources=result.sources)
         except BaseException:
             self.runner.drop(name)
             raise
-        return _TableMade(result)
+        return _TableMade(result, table_id)

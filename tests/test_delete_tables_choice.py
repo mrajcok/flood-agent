@@ -12,7 +12,7 @@ def tables_in(client, nb):
 
 def two_tables(build_agent, web_client, *extra):
     """One notebook, two AI Cells, one table each; the second table is renamed.
-    Returns (client, clock, notebook, first cell, second cell, first table, second table)."""
+    Returns (client, notebook, first cell, second cell, first table, second table)."""
     clock = Clock()
     agent = build_agent(ScriptedLLM(*table_script("a"), *table_script("b"), *extra), clock=clock, result_ttl_ms=DAY)
     client = web_client(agent)
@@ -21,19 +21,17 @@ def two_tables(build_agent, web_client, *extra):
     _, c2, _ = ask(client, "second", nb, scope="flows")
     first, second = tables_in(client, nb)[:2]
     client.post(f"/api/results/{second}/settings", data={"name": "keeper"})
-    return client, clock, nb, c1, c2, first, "keeper"
+    return client, nb,c1, c2, first, "keeper"
 
 
 def readable(client, name):
     return client.get(f"/api/results/{name}/rows").status_code == 200
 
 
-def test_deleting_a_notebook_keeps_its_tables_by_default_until_they_expire(build_agent, web_client):
-    client, clock, nb, _, _, first, second = two_tables(build_agent, web_client)
+def test_deleting_a_notebook_keeps_its_tables_by_default(build_agent, web_client):
+    client, nb, _, _, first, second = two_tables(build_agent, web_client)
     assert client.post(f"/n/{nb}/delete", follow_redirects=False).status_code == 303
     assert readable(client, first) and readable(client, second)
-    clock.ms += DAY + 10_000
-    assert client.get(f"/api/results/{first}/rows").status_code == 410
 
 
 def test_a_kept_table_is_queryable_from_another_notebook(build_agent, web_client):
@@ -42,7 +40,7 @@ def test_a_kept_table_is_queryable_from_another_notebook(build_agent, web_client
     def query_kept(msgs):
         return [tool_call("run_query", sql=f"SELECT * FROM {seen['name']}", title="again")]
 
-    client, _, nb, _, _, first, _ = two_tables(build_agent, web_client, query_kept, lambda msgs: [
+    client, nb,_, _, first, _ = two_tables(build_agent, web_client, query_kept, lambda msgs: [
         TextChunk("ok" if last_tool_result(msgs).get("success") else "failed")])
     seen["name"] = first
     client.post(f"/n/{nb}/delete", data={"tables": "keep"})
@@ -51,14 +49,14 @@ def test_a_kept_table_is_queryable_from_another_notebook(build_agent, web_client
 
 
 def test_delete_all_is_not_a_choice(build_agent, web_client):
-    client, _, nb, c1, _, first, second = two_tables(build_agent, web_client)
+    client, nb,c1, _, first, second = two_tables(build_agent, web_client)
     assert client.post(f"/n/{nb}/delete", data={"tables": "delete_all"}).status_code == 422
     assert client.post(f"/n/{nb}/cells/{c1}/delete", data={"tables": "delete_all"}).status_code == 422
     assert readable(client, first) and readable(client, second)
 
 
 def test_cell_deletion_keeps_by_default_and_honours_the_choices(build_agent, web_client):
-    client, _, nb, c1, c2, first, second = two_tables(build_agent, web_client)
+    client, nb,c1, c2, first, second = two_tables(build_agent, web_client)
     client.post(f"/n/{nb}/cells/{c1}/delete")
     assert readable(client, first)
     client.post(f"/n/{nb}/cells/{c2}/delete", data={"tables": "delete_rt"})
@@ -80,7 +78,7 @@ def test_ownership_is_the_recorded_run_not_the_first_mention(build_agent, web_cl
 
 
 def test_dialog_markup_offers_keep_or_delete_result_tables(build_agent, web_client):
-    client, _, nb, _, _, _, _ = two_tables(build_agent, web_client)
+    client, nb,_, _, _, _ = two_tables(build_agent, web_client)
     page = client.get(f"/n/{nb}").text
     assert 'id="delete-dialog"' in page
     for value in ("keep", "delete_rt"):

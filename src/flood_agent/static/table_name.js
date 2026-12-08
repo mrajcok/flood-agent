@@ -2,8 +2,12 @@
 // name, icons to edit (rename it or change its Retention), copy, view (charts), delete and refresh it, and the time left before it expires.
 //
 // It loads its own settings from data-settings-url. After a rename it dispatches `table-renamed`
-// ({ old, name }) so the Display around it can follow the new name in its URLs; if the table has
+// ({ old, name }), which every Display and header on the page hears, to follow the new name in its URLs; if the table has
 // expired it dispatches `table-expired` and hides. A Refresh dispatches `table-refreshed` so the Display reloads.
+// `text` (a URL, or a Chart Spec's JSON) with the table's URLs under its new name.
+window.followRename = (text, { old, name }) =>
+  text.replaceAll("/api/results/" + encodeURIComponent(old) + "/", "/api/results/" + encodeURIComponent(name) + "/");
+
 document.addEventListener("alpine:init", () => {
   Alpine.data("tableName", () => ({
     settingsUrl: "", name: "", retentionDays: 0, expiresInMs: null, gone: false,
@@ -12,11 +16,21 @@ document.addEventListener("alpine:init", () => {
     asOfMs: null, refreshing: false, refreshError: "",
     policy: { result_days: 0, saved_days: 0, max_days: 0 },  // the server's Retention policy, set by apply()
 
-    async init() {
+    init() {
       this.settingsUrl = this.$el.dataset.settingsUrl;
+      return this.load();
+    },
+    follow(rename) {
+      const url = followRename(this.settingsUrl, rename);
+      if (url === this.settingsUrl) return;
+      this.settingsUrl = url;
+      if (this.draft === rename.old) this.draft = rename.name;  // an open form must not rename it back
+      return this.load();
+    },
+    async load() {
       try {
         const r = await fetch(this.settingsUrl);
-        if (r.status === 410) return this.expire();
+        if (r.status === 404) return this.expire();
         if (r.ok) this.apply(await r.json());
       } catch (e) { /* no header: the Display itself says what went wrong */ }
     },
@@ -27,9 +41,11 @@ document.addEventListener("alpine:init", () => {
     get asOf() { return this.asOfMs !== null ? FloodFormat.formatAsOf(this.asOfMs) : ""; },
     // Refresh: run the table's stored query again (no LLM) and tell the Display around it to reload its rows.
     async refresh() {
+      const name = this.name;
       const r = await FloodRefresh.run(this, this.settingsUrl.replace(/\/settings$/, "/refresh"));
       if (!r) return;
-      if (r.status === 410) return this.expire();
+      if (r.status === 404 && this.name === name) return this.expire();
+      if (r.status === 404) this.refreshError = "The table was renamed during the refresh. Refresh it again.";
       if (!r.ok) return;
       this.apply(r.body);
       this.$dispatch("table-refreshed");
@@ -74,7 +90,7 @@ document.addEventListener("alpine:init", () => {
       const body = new URLSearchParams({ name: this.draft, retention_days: String(days) });
       try {
         const r = await fetch(this.settingsUrl, { method: "POST", body });
-        if (r.status === 410) return this.expire();
+        if (r.status === 404) return this.expire();
         if (!r.ok) {
           this.saveError = r.status === 422
             ? ((await r.json()).detail || "Enter a valid name and a number of days between 0 and " + this.policy.max_days + ".") : "Could not save.";
@@ -83,11 +99,7 @@ document.addEventListener("alpine:init", () => {
         const old = this.name;
         this.apply(await r.json());
         this.editing = false;
-        if (this.name !== old) {
-          this.settingsUrl = this.settingsUrl.replace("/api/results/" + encodeURIComponent(old) + "/",
-                                                      "/api/results/" + encodeURIComponent(this.name) + "/");
-          this.$dispatch("table-renamed", { old, name: this.name });
-        }
+        if (this.name !== old) this.$dispatch("table-renamed", { old, name: this.name });
       } catch (e) { this.saveError = "Could not save."; }
     },
   }));

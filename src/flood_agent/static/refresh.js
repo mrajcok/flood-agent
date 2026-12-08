@@ -8,7 +8,7 @@ window.FloodRefresh = {
     state.refreshing = true; state.refreshError = "";
     const r = await this.post(url);
     state.refreshing = false;
-    if (!r.ok && r.status !== 410) state.refreshError = r.error;
+    if (!r.ok) state.refreshError = r.error;
     return r;
   },
   async post(url) {

@@ -19,11 +19,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from flood_agent import dev_tools, lookup_tables, sign_in
+from flood_agent import chart_spec, dev_tools, lookup_tables, sign_in
 from flood_agent.agent import Agent, RefreshFailed, UserSpace
 from flood_agent.ai_cell_context import without_stop_note
-from flood_agent.ai_cell_run import resolve_chart_data
-from flood_agent.catalog import TableExpired
+from flood_agent.catalog import UnknownTable
 from flood_agent.cell import (
     AiCell,
     AiDraft,
@@ -58,7 +57,7 @@ from flood_agent.show_commands import SHOW_COMMANDS
 from flood_agent.sign_in import SignInConfig
 from flood_agent.table_replacement import RefreshInProgress
 from flood_agent.table_sources import sources_json
-from flood_agent.trace import short_model, split_system_prompt
+from flood_agent.trace import context_tokens, short_model, split_system_prompt
 
 log = logging.getLogger("uvicorn.error")  # the app's terminal log
 
@@ -114,6 +113,7 @@ class LiveCounter:
     call: int = 0
 
 
+TABLE_GONE = "This result has expired and been deleted. Ask again to regenerate it."
 NOTEBOOK_COUNT_REFRESH = "/api/notebook-displays/{}/refresh"
 
 
@@ -191,10 +191,9 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     app.state.agent = agent
     choices = agent.config.choices
 
-    @app.exception_handler(TableExpired)
-    def expired_handler(request: Request, exc: TableExpired):
-        # Any endpoint reading Result Table rows (rows, PSV, chart rows) gets a clear 410.
-        return JSONResponse({"detail": "This result has expired and been deleted. Ask again to regenerate it."}, 410)
+    @app.exception_handler(UnknownTable)
+    def unknown_table_handler(request: Request, exc: UnknownTable):
+        return JSONResponse({"detail": TABLE_GONE}, 404)
 
     @app.exception_handler(UnknownNotebook)
     def unknown_notebook_handler(request: Request, exc: UnknownNotebook):
@@ -256,14 +255,17 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             raise HTTPException(422, f"{spec.label} does not offer reasoning effort {raw!r}")
         return raw
 
-    def display_item(item: dict, expired: set[str]) -> dict:
+    def display_item(item: dict) -> dict:
         """A saved Display with what its template needs: the URLs it loads through, a chart's resolved
         spec, and whether its table has expired."""
         if item["kind"] == COUNT_KIND:
             return item
-        extra = {**_table_display_urls(item["result_table"]), "expired": item["result_table"] in expired}
+        table = item["result_table"]
+        if table is None:
+            return {**item, "expired": True}
+        extra = _table_display_urls(table)
         if item["kind"] == "chart":
-            extra["spec_json"] = json.dumps(resolve_chart_data(item["spec"], item["result_table"]))
+            extra["spec_json"] = json.dumps(chart_spec.to_shown(item["spec"], table))
         return {**item, **extra}
 
     def model_picker() -> dict:
@@ -280,15 +282,13 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         """What a Cell's finished (or stopped) Run shows under its prompt: the answer's text and its Displays, in
         order. An AI Cell's Count Displays refresh; a SQL Cell's do not (its Run is its refresh)."""
         transcript = space.notebooks.run_transcript(cell.notebook_id, cell.id)
-        shown = {i["result_table"] for i in transcript if i["type"] == "display" and i["result_table"]}
-        expired = shown - space.tables.live_among(shown)
         items: list[dict] = []
         for item in transcript:
             if item["type"] == "display":
                 if item["kind"] == COUNT_KIND:  # its id is a notebook row: it refreshes through the notebook's endpoint
                     item = {**item, "display_id": item["display_id"] if refreshable_counts else None,
                             "refresh_url": NOTEBOOK_COUNT_REFRESH.format(item["display_id"])}
-                items.append(display_item(item, expired))
+                items.append(display_item(item))
                 continue
             m = item["message"]
             if m["role"] == "assistant" and m.get("content"):
@@ -297,23 +297,16 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                     items.append({"type": "assistant", "text": text})
         return items
 
-    def refreshed_elsewhere(space: UserSpace, run: dict) -> int | None:
+    def refreshed_elsewhere(space: UserSpace, cell_id: str, run: dict) -> int | None:
         """When a SQL Cell's table was last refreshed (in the Tables dialog, say) after the Run finished, else None."""
-        name = (run["result"] or {}).get("table")
-        if not name or run["finished_at"] is None:
+        tables = space.tables.tables_of_run(cell_id, run["id"])
+        if not tables or run["finished_at"] is None:
             return None
-        try:
-            as_of = space.tables[name].as_of_ms
-        except (KeyError, TableExpired):  # dropped or expired
-            return None
+        as_of = tables[0].as_of_ms
         return as_of if as_of > run["finished_at"] else None
 
     def markdown_view(space: UserSpace, cell: MarkdownCell) -> dict:
-        embedded = cell.draft.displays
-        tables = {d["table"] for d in embedded}
-        expired = tables - space.tables.live_among(tables)
-        displays = [display_item({"kind": d["kind"], "result_table": d["table"], "spec": d.get("spec"), "columns": []},
-                                 expired) for d in embedded]
+        displays = [display_item(d) for d in space.notebooks.embedded_displays(cell)]
         return {"id": cell.id, "notebook_id": cell.notebook_id, "kind": MARKDOWN,
                 "text": cell.draft.text, "send_to_ai": cell.draft.send_to_ai, "displays": displays}
 
@@ -358,7 +351,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if not view["running"]:
             view["earlier_tables"] = [
                 {"name": t.name, "settings_url": _table_display_urls(t.name)["settings_url"]}
-                for t in space.tables.earlier_tables_of_cell(cell.id, run["id"])]
+                for t in space.tables.tables_of_cell(cell.id, except_run=run["id"])]
         trace = run["trace"]
         view["footer"] = {
             "started_at_ms": run["started_at"], "ran_utc": time.strftime("%H:%M UTC", time.gmtime(run["started_at"] / 1000)),
@@ -366,7 +359,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
             "stopped": run["status"] == "stopped", "failed": run["status"] == "failed", "error": run["error"], "trace": trace,
             "calls": trace["totals"]["llm_steps"] if trace else None,
             "cost": trace["totals"]["cost"] if trace else None,
-            "context": usage(run["context_tokens"], ran.model),
+            "context": usage(context_tokens(trace) if trace else None, ran.model),
         }
         return view
 
@@ -377,10 +370,10 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         if starting or run is None or cell.run is None:
             return view
         view["output"] = output_items(space, cell, refreshable_counts=False)
-        view["result"] = run["result"]
+        view |= {k: run[k] for k in ("row_count", "raw_error", "show_output", "elapsed_ms")}
         view["ran_utc"] = time.strftime("%H:%M UTC", time.gmtime(run["started_at"] / 1000))
         view["started_at_ms"] = run["started_at"]
-        view["refreshed_at_ms"] = refreshed_elsewhere(space, run)
+        view["refreshed_at_ms"] = refreshed_elsewhere(space, cell.id, run)
         view["ran"] = {"statement": cell.run.statement, "command": cell.run.settings.command,
                        "max_rows": cell.run.settings.max_rows}
         return view
@@ -686,11 +679,8 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
     @app.get("/api/tables/{name}/display", response_class=HTMLResponse)
     def table_display(space: Space, name: str):
         """A Saved or Result Table as the chat's table Display, for the Tables dialog's viewer.
-        404 for any other table (Telemetry, Lookup, unknown); 410 once it has expired."""
-        try:
-            space.tables[name]
-        except KeyError:
-            raise HTTPException(404, "not a Saved or Result Table")
+        404 for any other name."""
+        space.tables[name]  # UnknownTable if it is not one
         return TEMPLATES.get_template("display_table.html").render(**_table_display_urls(name), result_table=name)
 
     @app.get("/api/tables")
@@ -723,30 +713,25 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
                 result_table, page=page, page_size=page_size, sort=sort, descending=dir == "desc"
             )
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
         except InvalidSort:
             raise HTTPException(400, "unknown sort column")
 
     @app.get("/api/results/{result_table}/settings")
     def get_result_table_settings(space: Space, result_table: str):
         """A live Result Table's name, Retention in days and time left in ms (for a Display's name header)."""
-        try:
-            return space.tables[result_table].to_json()
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
+        return space.tables[result_table].to_json()
 
     @app.post("/api/results/{result_table}/refresh")
     def refresh_result_table(space: Space, result_table: str):
         """Refresh a Result or Saved Table: run its stored query again and replace it under the same name.
-        Plain HTTP, never an MCP tool; the LLM is not involved. 404 unknown, 410 expired, 409 already
+        Plain HTTP, never an MCP tool; the LLM is not involved. 404 unknown or expired, 409 already
         refreshing, 422 the query failed (the table is then unchanged). Returns the
         refreshed table's metadata."""
-        try:
-            table = space.refresh_table(result_table)
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
-        info = space.queries.describe(table.name) or {}
-        return {**table.to_json(), **info, "truncated_to": table.truncated_to}
+        done = space.refresh_table(result_table)
+        table = done.table
+        return {**table.to_json(), "columns": table.columns, "row_count": done.row_count,
+                "truncated_to": table.truncated_to}
 
     @app.post("/api/explain")
     def explain(space: Space, sql: str = Form("")):
@@ -778,17 +763,12 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         days = None if retention_days is None else _parse_retention_days(retention_days)
         try:
             return space.tables.update(result_table, name, days).to_json()
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
         except ValueError as e:
             raise HTTPException(422, str(e))
 
     @app.get("/api/results/{result_table}/download-options")
     def download_options(space: Space, result_table: str):
-        try:
-            restriction = space.tables.restriction(space.tables[result_table])
-        except KeyError:
-            raise HTTPException(404, "unknown result table")
+        restriction = space.tables.restriction(space.tables[result_table])
         key = space.public_keys.get()
         return {"restricted": restriction.restricted,
                 "sources": [{"table": table, "restricted_columns": list(columns)}
@@ -803,7 +783,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         try:
             download = space.download(result_table, mode)
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
         except DownloadRefused as e:
             raise HTTPException(403, str(e))
         except NoPublicKey as e:
@@ -824,7 +804,7 @@ def create_app(agent: Agent, sign_in_config: SignInConfig, picker: list[PickerEn
         try:
             return space.fetch_chart_rows(result_table)
         except KeyError:
-            raise HTTPException(404, "unknown result table")
+            raise HTTPException(404, TABLE_GONE)
 
     sign_in.install(app, sign_in_config, agent.config.clock, TEMPLATES)
     return app

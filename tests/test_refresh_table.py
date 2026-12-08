@@ -6,6 +6,7 @@ import pytest
 from conftest import DAY, Clock, ScriptedLLM, last_tool_result, run_of, tables_in, tool_call
 from conftest import ask as run_in_notebook
 
+from flood_agent.ai_cell_context import ListedTable, result_tables_section
 from flood_agent.llm import TextChunk
 
 HOUR = 3_600_000
@@ -166,13 +167,6 @@ def test_a_second_refresh_while_one_runs_is_a_conflict(build_agent, web_client, 
     assert refresh(client, name).status_code == 200  # the lock is released
 
 
-def test_expired_tables_are_not_refreshable(build_agent, web_client, monkeypatch):
-    monkeypatch.setenv("FIXED_NOW_MS", "1700000003000")
-    client, agent, clock, _, (name,) = ask(build_agent, web_client, RECENT)
-    clock.ms += DAY + 1
-    assert refresh(client, name).status_code == 410
-
-
 def test_lookup_telemetry_and_unknown_tables_are_not_refreshable(build_agent, web_client):
     client, *_ = ask(build_agent, web_client, RECENT)
     client.post("/api/lookup-tables", data={"name": "watch", "rows": "ip\n10.0.0.1"})
@@ -195,8 +189,8 @@ def test_refreshing_a_table_leaves_the_system_prompt_byte_identical(build_agent,
     the next cell run misses the prompt cache."""
     client, agent, clock, _, (first, second) = ask(build_agent, web_client, RECENT, RECENT)
     (nb,) = [n["id"] for n in agent.notebooks.list_notebooks()]
-    before = agent.semantic_layer.system_prompt(tables_in(agent, nb))
+    before = result_tables_section([ListedTable(t, "q") for t in tables_in(agent, nb)])
     clock.ms += HOUR
     assert refresh(client, first).status_code == 200
     assert [t.name for t in tables_in(agent, nb)] == [first, second]
-    assert agent.semantic_layer.system_prompt(tables_in(agent, nb)) == before
+    assert result_tables_section([ListedTable(t, "q") for t in tables_in(agent, nb)]) == before

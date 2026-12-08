@@ -31,6 +31,10 @@ class ResultTableMade:
     executed_sql: str | None = field(default=None, metadata=_INTERNAL)  # the CTAS that ran
     sources: Sources = field(default=None, metadata=_INTERNAL)  # for the Table Catalog
 
+    @property
+    def truncated(self) -> bool:
+        return self.truncated_to is not None
+
 
 @dataclass(frozen=True)
 class Counted:
@@ -49,6 +53,7 @@ class TableDescribed:
 class DisplayMade:
     """A table or chart Display, with an optional note for the LLM."""
     display: dict
+    table_id: int = field(metadata=_INTERNAL)
     note: str | None = None
 
 
@@ -145,7 +150,7 @@ def decode(text: str) -> Outcome:
 _TYPES: dict[str, Any] = {
     "result_table": str, "columns": list, "row_count": int, "truncated_to": int, "note": str, "count": int,
     "name": str, "kind": str, "display": dict, "error": str, "raw_error": str, "executed_sql": str,
-    "raw_content": str, "sources": list, "table": str,
+    "raw_content": str, "sources": list, "table": str, "table_id": int,
 }
 
 
@@ -182,7 +187,7 @@ def query_metadata(made: ResultTableMade) -> dict:
     and the SQL Cell's message are both built from this, so its keys and their order are part of what the LLM is
     sent."""
     metadata = {"result_table": made.result_table, "columns": made.columns, "row_count": made.row_count}
-    if made.truncated_to is not None:
+    if made.truncated:
         metadata["truncated_to"] = made.truncated_to
     return metadata
 
@@ -200,7 +205,7 @@ def project(outcome: Outcome) -> str:
             raise TypeError("a ScopeRequested is answered by the Agent before anything is projected")
         case ResultTableMade():
             view: dict = {"success": True} | query_metadata(outcome)
-            if outcome.truncated_to is not None:
+            if outcome.truncated:
                 view["note"] = outcome.note
         case Counted():
             view = {"success": True, "count": outcome.count}

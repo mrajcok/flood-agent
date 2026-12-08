@@ -1,8 +1,8 @@
 """The Table Catalog: the one authority on whether a Result Table or Saved Table is live.
 
-It owns the records of those tables (and of Lookup Tables) in the app database. A table is live when
-it has not been dropped AND its creation time plus its Retention is later than now (the injected clock),
-worked out on every read, so nothing depends on a sweep having run. Retention is stored on the row when
+It owns the records of those tables (and of Lookup Tables) in the app database. A table is live while
+its rows' time plus its Retention is later than now (the injected clock), worked out on every read, so nothing
+depends on a sweep having run: a table that is not live is unknown. Retention is stored on the row when
 the table is registered, so a later change to the configured default does not touch existing tables.
 """
 
@@ -18,33 +18,9 @@ from types import MappingProxyType
 from typing import Callable, Iterable, Iterator, Literal, Mapping
 
 from flood_agent import lookup_tables, table_names
+from flood_agent.app_database import AppDatabase
 from flood_agent.queries import QueryRunner
 from flood_agent.table_sources import Sources, fold, from_names, sources_json
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS result_tables (
-  name TEXT PRIMARY KEY,
-  cell_id TEXT NOT NULL,
-  run_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  title TEXT NOT NULL DEFAULT '',
-  columns TEXT NOT NULL DEFAULT '[]',
-  request TEXT NOT NULL DEFAULT '',
-  expired INTEGER NOT NULL DEFAULT 0,
-  truncated_to INTEGER,
-  retention_ms INTEGER NOT NULL,
-  sql TEXT NOT NULL,
-  max_rows INTEGER NOT NULL,
-  refreshed_at INTEGER,
-  sources TEXT  -- the Telemetry Database tables its data came from, as a JSON list; NULL: not known (ADR 0008)
-);
-CREATE TABLE IF NOT EXISTS lookup_tables (
-  name TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL,
-  columns TEXT NOT NULL DEFAULT '[]',
-  row_count INTEGER NOT NULL DEFAULT 0
-);
-"""
 
 DAY_MS = 86_400_000
 ORPHAN_AGE = timedelta(hours=1)
@@ -65,13 +41,12 @@ def canonical(name: str) -> str:
     return name.lower()
 
 
-class TableExpired(Exception):
-    """The table is registered but no longer live. Deliberately not a KeyError, so a route that turns
-    KeyError (unknown table) into 404 still lets the app-wide 410 handler run."""
+class UnknownTable(KeyError):
+    """No live Result Table or Saved Table has this name."""
 
 
 class NameHeld(Exception):
-    """A new table cannot be registered under a name the registry already holds, even for an expired table."""
+    """A new table cannot be registered under a name the registry already holds."""
 
 
 @dataclass(frozen=True)
@@ -107,8 +82,7 @@ class Table:
     kind: Literal["result", "saved"]
     title: str
     columns: list[dict]
-    request: str
-    truncated_to: int | None  # the row cap the table was cut to, or None if it is complete
+    truncated: bool  # whether its rows were cut at `max_rows`
     retention_ms: int
     expires_in_ms: int  # from now
     sql: str  # the query that made it, for Refresh
@@ -119,10 +93,15 @@ class Table:
     run_id: str = ""
     created_at_ms: int = 0  # when it was registered; never changes (as_of_ms moves on a Refresh)
     sources: Sources = None  # the Telemetry tables its data came from (ADR 0008); None: not known
+    id: int = 0  # kept through a rename and never reused; internal (users and the LLM use the name)
 
     @property
     def owner(self) -> Owner:
         return CellRun(self.cell_id, self.run_id)
+
+    @property
+    def truncated_to(self) -> int | None:
+        return self.max_rows if self.truncated else None
 
     @property
     def retention_days(self) -> float:
@@ -133,12 +112,6 @@ class Table:
             "name": self.name, "retention_days": self.retention_days, "expires_in_ms": self.expires_in_ms,
             "as_of_ms": self.as_of_ms, "policy": asdict(self.policy),
         }
-
-
-def _as_of(row: sqlite3.Row) -> int:
-    """When a table's rows are from: its last Refresh, else its creation. Retention counts from here.
-    `created_at` itself never changes, so the order tables are listed in (and the system prompt) is stable."""
-    return row["refreshed_at"] if row["refreshed_at"] is not None else row["created_at"]
 
 
 def _sources(recorded: str | None) -> Sources:
@@ -171,6 +144,7 @@ class CatalogView:
         self.results_db = Path(results_db) if results_db is not None else None
         self._now = clock
         self._read_only = _read_only
+        self._connect = AppDatabase(self.path, read_only=_read_only).connect
         self._restricted_columns: dict[str, tuple[str, ...]] = {}  # keyed as table sources name tables
         for table, columns in restricted_columns_by_table.items():
             self._restricted_columns[fold(table)] = self._restricted_columns.get(fold(table), ()) + tuple(columns)
@@ -187,14 +161,6 @@ class CatalogView:
         """`name` in the form tables are kept in (lower case, ADR 0005), for callers outside the Catalog
         that need the name a table is known by. Every Catalog method also takes a name in any case."""
         return canonical(name)
-
-    def _connect(self) -> sqlite3.Connection:
-        if self._read_only:
-            con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=5)
-        else:
-            con = sqlite3.connect(self.path)
-        con.row_factory = sqlite3.Row
-        return con
 
     def _connect_results(self) -> sqlite3.Connection:
         return lookup_tables.connect(self._results_db(), self._read_only)
@@ -218,18 +184,12 @@ class CatalogView:
             return "lookup"
         try:
             return self[name].kind
-        except (KeyError, TableExpired):
+        except UnknownTable:
             return None
 
-    def lookups(self) -> list[dict]:
-        """The Lookup Tables registry: name, created time, columns and row count, sorted by name."""
-        with closing(self._connect()) as con:
-            return [{**dict(r), "columns": json.loads(r["columns"])} for r in con.execute(
-                "SELECT name, created_at, columns, row_count FROM lookup_tables ORDER BY name")]
-
     def holds(self, name: str) -> bool:
-        """Whether the registry holds `name` (any case) for a Result Table or Saved Table, live or expired. No new
-        table may be given such a name."""
+        """Whether the registry holds `name` (any case) for a Result Table or Saved Table, live or past its
+        Retention but not yet swept. No generated name may be one of these."""
         with closing(self._connect()) as con:
             return con.execute("SELECT 1 FROM result_tables WHERE name=?", (canonical(name),)).fetchone() is not None
 
@@ -240,7 +200,7 @@ class CatalogView:
             return frozenset()
         try:
             return self[name].sources
-        except (KeyError, TableExpired):
+        except UnknownTable:
             return None
 
     def restriction(self, table: Table) -> Restriction:
@@ -254,7 +214,7 @@ class CatalogView:
     def listing(self) -> dict:
         """The Tables dialog data: names by kind (each sorted), and each live Result or Saved Table's
         Retention in days and time left in ms."""
-        live = [self[n] for n in self.names()]
+        live = self._live_tables()
         return {
             "telemetry": sorted(self.telemetry_tables),
             "lookup": sorted(self.lookup_names()),
@@ -274,46 +234,51 @@ class CatalogView:
             name=row["name"],
             kind="result" if table_names.is_result_table_name(row["name"]) else "saved",
             title=row["title"],
-            columns=json.loads(row["columns"]), request=row["request"], truncated_to=row["truncated_to"],
-            retention_ms=row["retention_ms"], expires_in_ms=_as_of(row) + row["retention_ms"] - self._now(),
-            as_of_ms=_as_of(row), sql=row["sql"], max_rows=row["max_rows"],
+            columns=json.loads(row["columns"]), truncated=bool(row["truncated"]),
+            retention_ms=row["retention_ms"], expires_in_ms=row["rows_at"] + row["retention_ms"] - self._now(),
+            as_of_ms=row["rows_at"], sql=row["sql"], max_rows=row["max_rows"],
             policy=self.policy, cell_id=row["cell_id"], run_id=row["run_id"], created_at_ms=row["created_at"],
-            sources=_sources(row["sources"]),
+            sources=_sources(row["sources"]), id=row["id"],
         )
 
     @staticmethod
     def _is_live(row: sqlite3.Row, now: int) -> bool:
-        return not row["expired"] and _as_of(row) + row["retention_ms"] > now
+        return row["rows_at"] + row["retention_ms"] > now
 
     def __getitem__(self, name: str) -> Table:
-        """The live Result or Saved Table `name` (any case). KeyError if no such table is registered;
-        `TableExpired` if it is registered but no longer live."""
+        """The live Result or Saved Table `name` (any case); `UnknownTable` if there is none."""
         with closing(self._connect()) as con:
             row = con.execute("SELECT * FROM result_tables WHERE name=?", (canonical(name),)).fetchone()
-        if row is None:
-            raise KeyError(name)
-        if not self._is_live(row, self._now()):
-            raise TableExpired(f"Result Table {name} has expired.")
+        if row is None or not self._is_live(row, self._now()):
+            raise UnknownTable(name)
         return self._table(row)
+
+    def current(self, table: Table) -> Table:
+        """`table` as it is now; `UnknownTable` unless it is live and still has the name it had."""
+        found = self[table.name]
+        if found.id != table.id:
+            raise UnknownTable(table.name)
+        return found
 
     def __contains__(self, name: object) -> bool:
         if not isinstance(name, str):
             return False
         try:
             self[name]
-        except (KeyError, TableExpired):
+        except UnknownTable:
             return False
         return True
 
-    def live_among(self, names: Iterable[str]) -> set[str]:
-        """The subset of `names` that are live Result or Saved Tables (one query per 500 names)."""
-        names, now, out = list({canonical(n) for n in names}), self._now(), set()
+    def live_names(self, ids: Iterable[int]) -> dict[int, str]:
+        """The current names of the tables with these ids, by id, leaving out those that are not live (one query per
+        500 ids)."""
+        wanted, now, out = list(set(ids)), self._now(), {}
         with closing(self._connect()) as con:
-            for i in range(0, len(names), 500):
-                chunk = names[i:i + 500]
+            for i in range(0, len(wanted), 500):
+                chunk = wanted[i:i + 500]
                 marks = ",".join("?" * len(chunk))
-                out.update(r["name"] for r in con.execute(
-                    f"SELECT * FROM result_tables WHERE name IN ({marks})", chunk) if self._is_live(r, now))
+                out.update((r["id"], r["name"]) for r in con.execute(
+                    f"SELECT * FROM result_tables WHERE id IN ({marks})", chunk) if self._is_live(r, now))
         return out
 
     def tables_of_run(self, cell_id: str, run_id: str) -> list[Table]:
@@ -324,27 +289,24 @@ class CatalogView:
                 "SELECT * FROM result_tables WHERE cell_id=? AND run_id=? ORDER BY created_at, name", (cell_id, run_id))
             return [self._table(r) for r in rows if self._is_live(r, now)]
 
-    def tables_of_cell(self, cell_id: str) -> list[Table]:
-        """The live Result and Saved Tables any Run of a Cell made, oldest first."""
-        now = self._now()
-        with closing(self._connect()) as con:
-            rows = con.execute("SELECT * FROM result_tables WHERE cell_id=? ORDER BY created_at, name", (cell_id,))
-            return [self._table(r) for r in rows if self._is_live(r, now)]
-
-    def earlier_tables_of_cell(self, cell_id: str, current_run_id: str | None) -> list[Table]:
-        """The live Result and Saved Tables a Cell's earlier Runs made (all but `current_run_id`'s), oldest first."""
+    def tables_of_cell(self, cell_id: str, *, except_run: str | None = None) -> list[Table]:
+        """The live Result and Saved Tables any Run of a Cell made (but the Run `except_run`), oldest first."""
         now = self._now()
         with closing(self._connect()) as con:
             rows = con.execute(
                 "SELECT * FROM result_tables WHERE cell_id=? AND run_id IS NOT ? ORDER BY created_at, name",
-                (cell_id, current_run_id))
+                (cell_id, except_run))
             return [self._table(r) for r in rows if self._is_live(r, now)]
 
     def names(self) -> list[str]:
         """Names of every live Result and Saved Table, across notebooks, sorted."""
+        return [t.name for t in self._live_tables()]
+
+    def _live_tables(self) -> list[Table]:
         now = self._now()
         with closing(self._connect()) as con:
-            return [r["name"] for r in con.execute("SELECT * FROM result_tables ORDER BY name") if self._is_live(r, now)]
+            rows = con.execute("SELECT * FROM result_tables ORDER BY name")
+            return [self._table(r) for r in rows if self._is_live(r, now)]
 
     def _lookup_name(self, name: str) -> str:
         """The canonical name of Lookup Table `name`; KeyError if it is not one."""
@@ -366,26 +328,19 @@ class CatalogView:
 
 
 class Catalog(CatalogView):
-    """The writer: the view's reads plus registration and renaming. Creates the registry tables if missing."""
+    """The writer: the view's reads plus registration and renaming."""
 
     def __init__(
         self, app_db: Path, clock: Callable[[], int] = _now, default_retention_ms: int = DAY_MS,
         restricted_columns_by_table: Mapping[str, tuple[str, ...]] = MappingProxyType({}),
-        results_db: Path | None = None,
-        on_rename: Callable[[sqlite3.Connection, str, str], None] | None = None, *, runner: QueryRunner,
+        results_db: Path | None = None, *, runner: QueryRunner,
     ):
-        """`default_retention_ms` is the Retention a new Result Table is given (kept in `policy`). `on_rename(con, old, new)` is
-        the store's hook: it runs in the same app-database transaction as the registry rename, to update
-        whatever else shows the old name (Displays and Chart Specs), so the Catalog never knows their schema.
-        `runner`, over the same results database, renames and drops tables there."""
+        """`default_retention_ms` is the Retention a new Result Table is given (kept in `policy`). `runner`, over the
+        same results database, renames and drops tables there."""
         super().__init__(app_db, clock, restricted_columns_by_table, results_db, _read_only=False,
                          default_retention_ms=default_retention_ms)
-        self._on_rename = on_rename
         self._runner = runner
         self._swapping = threading.RLock()  # held while what is under a table's name changes
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as con, con:
-            con.executescript(SCHEMA)
 
     @contextmanager
     def settled(self) -> Iterator[None]:
@@ -397,9 +352,9 @@ class Catalog(CatalogView):
 
     def register_for(
         self, owner: Owner, name: str, title: str = "", columns: list[dict] | None = None,
-        request: str = "", truncated_to: int | None = None, *, sql: str, max_rows: int, sources: Sources = None,
-    ) -> None:
-        """Record a new Result Table made by `owner`, with the current default Retention. `sql` and
+        *, sql: str, max_rows: int, truncated: bool = False, sources: Sources = None,
+    ) -> int:
+        """Record a new Result Table made by `owner`, with the current default Retention; returns its id. `sql` and
         `max_rows` (the query and the row cap it ran under) are what Refresh runs again. `sources` is the record of
         where its data came from; None, not known, makes it a Restricted Table.
 
@@ -408,22 +363,23 @@ class Catalog(CatalogView):
         now = self._now()
         with closing(self._connect()) as con, con:
             added = con.execute(
-                "INSERT OR IGNORE INTO result_tables(name, cell_id, run_id, created_at, title,"
-                " columns, request, truncated_to, retention_ms, sql, max_rows, sources)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (canonical(name), owner.cell_id, owner.run_id, now, title, json.dumps(columns or []), request,
-                 truncated_to, self.default_retention_ms, sql, max_rows, sources_json(sources)),
-            ).rowcount
-            if not added:
+                "INSERT INTO result_tables(name, cell_id, run_id, created_at, rows_at, title,"
+                " columns, truncated, retention_ms, sql, max_rows, sources)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id",
+                (canonical(name), owner.cell_id, owner.run_id, now, now, title, json.dumps(columns or []),
+                 truncated, self.default_retention_ms, sql, max_rows, sources_json(sources)),
+            ).fetchone()
+            if added is None:
                 con.execute("UPDATE result_tables SET sources=NULL WHERE name=?", (canonical(name),))
-        if not added:  # raised here, so that the write above is committed
+        if added is None:  # raised here, so that the write above is committed
             raise NameHeld(f"A table named {canonical(name)} is already registered.")
+        return added["id"]
 
     def record_replacement(self, after: Table) -> Table:
-        """Record, in one write, that live table `after.name` is about to hold fresh rows described by `after`. Its
+        """Record, in one write, that the table `after` describes is about to hold fresh rows described by `after`. Its
         "as of" time is now, and Retention restarts (its length is kept). Returns the table as it was, for
-        `restore_replacement`. `TableExpired` if it is not live."""
-        before = self[after.name]
+        `restore_replacement`. `UnknownTable` unless it is live and still has its name."""
+        before = self.current(after)
         self._describe(after, self._now())
         return before
 
@@ -433,15 +389,15 @@ class Catalog(CatalogView):
 
     def _describe(self, table: Table, as_of_ms: int) -> None:
         with closing(self._connect()) as con, con:
-            con.execute("UPDATE result_tables SET refreshed_at=?, columns=?, truncated_to=?,"
+            con.execute("UPDATE result_tables SET rows_at=?, columns=?, truncated=?,"
                         " cell_id=?, run_id=?, title=?, sql=?, max_rows=?, sources=?"
-                        " WHERE name=?",
-                        (as_of_ms, json.dumps(table.columns), table.truncated_to, table.cell_id, table.run_id,
-                         table.title, table.sql, table.max_rows, sources_json(table.sources), table.name))
+                        " WHERE id=?",
+                        (as_of_ms, json.dumps(table.columns), table.truncated, table.cell_id, table.run_id,
+                         table.title, table.sql, table.max_rows, sources_json(table.sources), table.id))
 
-    def record_sources(self, name: str, sources: Sources) -> None:
+    def record_sources(self, table_id: int, sources: Sources) -> None:
         with closing(self._connect()) as con, con:
-            con.execute("UPDATE result_tables SET sources=? WHERE name=?", (sources_json(sources), canonical(name)))
+            con.execute("UPDATE result_tables SET sources=? WHERE id=?", (sources_json(sources), table_id))
 
     def _drop_physical(self, names: Iterable[str]) -> None:
         names = list(names)
@@ -450,54 +406,45 @@ class Catalog(CatalogView):
         for n in names:
             self._runner.drop(n)
 
-    def _mark_expired(self, names: list[str]) -> None:
+    def _remove(self, tables: list[tuple[int, str]]) -> None:
+        """Drop Result or Saved Tables, each given as (id, name), and free their names. The caller holds `settled`."""
+        # The rows go first: a name is free only once no rows are under it (ADR 0008).
+        self._drop_physical(name for _, name in tables)
         with closing(self._connect()) as con, con:
-            con.executemany("UPDATE result_tables SET expired=1 WHERE name=?", [(n,) for n in names])
+            con.executemany("DELETE FROM result_tables WHERE id=?", [(table_id,) for table_id, _ in tables])
 
-    def drop_earlier_of_cell(self, cell_id: str, current_run_id: str | None) -> list[str]:
-        """Drop the Result Tables a Cell's earlier Runs made that are still named `rt_*`, never a Saved Table
-        nor the current Run's tables. They stay registered as expired. Returns the names dropped."""
+    def drop_of_cell(self, cell_id: str, *, except_run: str | None = None) -> list[str]:
+        """Drop the Result Tables any Run of a Cell made (but the Run `except_run`), never a Saved Table. Returns the
+        names dropped."""
         with self.settled():
-            names = [t.name for t in self.earlier_tables_of_cell(cell_id, current_run_id) if t.kind == "result"]
-            self._drop_physical(names)
-            self._mark_expired(names)
-        return names
-
-    def drop_of_cell(self, cell_id: str) -> list[str]:
-        """Drop the Result Tables any Run of a Cell made that are still named `rt_*` (its current Run's and
-        earlier ones'), never a Saved Table. They stay registered as expired. Returns the names dropped."""
-        with self.settled():
-            names = [t.name for t in self.tables_of_cell(cell_id) if t.kind == "result"]
-            self._drop_physical(names)
-            self._mark_expired(names)
-        return names
+            tables = [t for t in self.tables_of_cell(cell_id, except_run=except_run) if t.kind == "result"]
+            self._remove([(t.id, t.name) for t in tables])
+        return [t.name for t in tables]
 
     def delete(self, name: str) -> None:
-        """Delete a Lookup, Saved or Result Table. A Saved or Result Table stays registered as expired,
-        so Displays of it render as expired (ADR 0004). ValueError for a Telemetry table; KeyError for any
+        """Delete a Lookup, Saved or Result Table. Displays of a Saved or Result Table then show as
+        expired (ADR 0004). ValueError for a Telemetry table; KeyError for any
         name that is not a live table of those kinds."""
-        kind = self.kind_of(name)
-        if kind == "telemetry":
-            raise ValueError(f"{name} is a Telemetry Database table and cannot be deleted.")
-        if kind is None:
-            raise KeyError(name)
         name = canonical(name)
+        if name in self.telemetry_tables:
+            raise ValueError(f"{name} is a Telemetry Database table and cannot be deleted.")
         with self.settled():
-            self._drop_physical([name])
-            if kind == "lookup":
+            if self.is_lookup(name):
+                self._drop_physical([name])
                 with closing(self._connect()) as con, con:
                     con.execute("DELETE FROM lookup_tables WHERE name=?", (name,))
             else:
-                self._mark_expired([name])
+                table = self[name]
+                self._remove([(table.id, table.name)])
 
     def update(self, name: str, new_name: str | None = None, retention_days: float | None = None) -> Table:
         """Rename and/or set the Retention of a live Result or Saved Table; returns the new record.
 
         The new name is lower-cased (ADR 0005); one equal to the current name changes nothing. A rename
         of an `rt_*` table raises its Retention to at least the Saved Table default (ADR 0004), unless a
-        Retention is given. ValueError, changing nothing, for a name that is taken (even by a dropped
-        table), reserved, not an identifier or a Telemetry table's, or a Retention outside (0, cap].
-        KeyError if unknown, `TableExpired` if no longer live."""
+        Retention is given. ValueError, changing nothing, for a name that is taken by a live table,
+        reserved, not an identifier or a Telemetry table's, or a Retention outside (0, cap]. `UnknownTable` if `name`
+        is not live."""
         with self.settled():
             table = self[name]
             retention_ms = None
@@ -526,23 +473,23 @@ class Catalog(CatalogView):
             raise ValueError("A table name cannot start with rt_ or lookup_; those are reserved.")
         if new in self.telemetry_tables:
             raise ValueError(f"{new} is the name of a Telemetry Database table.")
-        with closing(self._connect()) as con:
-            taken = con.execute("SELECT 1 FROM result_tables WHERE name=?", (new,)).fetchone()
-        if taken:  # includes a dropped table: it stays registered so its Displays still render as expired
+        if new in self:
             raise ValueError(f"A table named {new} already exists.")
 
     def _rename(self, old: str, new: str, retention_ms: int | None) -> None:
         """Rename in the results database, then in the app database. These are two files, so if the
         second step fails the first is undone."""
         self._check_new_name(new)
+        with closing(self._connect()) as con:
+            past_retention = con.execute("SELECT id, name FROM result_tables WHERE name=?", (new,)).fetchall()
+        if past_retention:
+            self._remove([(r["id"], r["name"]) for r in past_retention])
         self._runner.rename(old, new)  # ValueError if `new` is taken there
         try:
             with closing(self._connect()) as con, con:
                 con.execute("UPDATE result_tables SET name=? WHERE name=?", (new, old))
                 if retention_ms is not None:
                     con.execute("UPDATE result_tables SET retention_ms=? WHERE name=?", (retention_ms, new))
-                if self._on_rename:
-                    self._on_rename(con, old, new)
         except sqlite3.IntegrityError:
             self._runner.rename(new, old)
             raise ValueError(f"A table named {new} already exists.")
@@ -553,10 +500,7 @@ class Catalog(CatalogView):
     def _register_lookup(self, name: str, parsed: lookup_tables.ParsedRows) -> dict:
         # Not in the results-database transaction: ADR 0003 says what a crash between the two leaves.
         with closing(self._connect()) as con, con:
-            con.execute(
-                "INSERT INTO lookup_tables(name, created_at, columns, row_count) VALUES (?,?,?,?) "
-                "ON CONFLICT(name) DO UPDATE SET columns=excluded.columns, row_count=excluded.row_count",
-                (name, self._now(), json.dumps(parsed.columns), len(parsed.rows)))
+            con.execute("INSERT OR IGNORE INTO lookup_tables(name) VALUES (?)", (name,))
         return {"name": name, "row_count": len(parsed.rows), "columns": parsed.columns}
 
     def add_lookup(self, suffix: str, text: str, overwrite: bool = False) -> dict:
@@ -583,8 +527,7 @@ class Catalog(CatalogView):
         return self._register_lookup(name, parsed)
 
     def sweep(self) -> None:
-        """Drop the physical tables of expired tables (they stay registered, as dropped), and unregistered `rt_*`
-        tables whose generated name is over an hour old, left by a Run cancelled while its tool call was waiting.
+        """Remove expired tables, and drop unregistered `rt_*` tables whose generated name is over an hour old, left by a Run cancelled while its tool call was waiting.
         Nothing correct depends on this."""
         if self.results_db is None or not self.results_db.exists():
             return
@@ -595,12 +538,12 @@ class Catalog(CatalogView):
             with closing(self._connect()) as app, closing(self._connect_results()) as results:
                 rows = app.execute("SELECT * FROM result_tables").fetchall()
                 registered = {r["name"] for r in rows}
-                due = [r["name"] for r in rows if not r["expired"] and _as_of(r) + r["retention_ms"] <= now]
+                due = [(r["id"], r["name"]) for r in rows if not self._is_live(r, now)]
                 physical = [r[0] for r in results.execute("SELECT name FROM sqlite_master WHERE type='table'")]
                 orphans = [n for n in physical if table_names.GENERATED_RE.fullmatch(n) and n not in registered
                            and (_name_time(n) or cutoff) < cutoff]
-            self._drop_physical(due + orphans)
-            self._mark_expired(due)
+            self._drop_physical(orphans)
+            self._remove(due)
 
 
 def _name_time(name: str) -> datetime | None:

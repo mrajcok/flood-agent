@@ -151,7 +151,7 @@
       </div>
       {% else %}
       {% for item in cell.output %}{% include "display_item.html" %}{% endfor %}
-      {% if cell.result and cell.result.rows is defined and not cell.running %}
+      {% if cell.show_output and not cell.running %}
       <div class="show-rows" x-data="{ col: -1, dir: 1,
              sort(i) {
                this.dir = this.col === i ? -this.dir : 1; this.col = i;
@@ -166,24 +166,23 @@
                rows.forEach(r => body.appendChild(r));
              } }">
         <table class="show-table">
-          <thead><tr>{% for name in cell.result.columns %}<th><button type="button" class="sort" @click="sort({{ loop.index0 }})">{{ name }}<span class="arrow" x-show="col === {{ loop.index0 }}" x-text="dir > 0 ? ' \u25B2' : ' \u25BC'"></span></button></th>{% endfor %}</tr></thead>
-          <tbody x-ref="body">{% for row in cell.result.rows %}<tr>{% for v in row %}<td data-v="{{ '' if v is none else v }}">{{ '' if v is none else v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+          <thead><tr>{% for name in cell.show_output.columns %}<th><button type="button" class="sort" @click="sort({{ loop.index0 }})">{{ name }}<span class="arrow" x-show="col === {{ loop.index0 }}" x-text="dir > 0 ? ' \u25B2' : ' \u25BC'"></span></button></th>{% endfor %}</tr></thead>
+          <tbody x-ref="body">{% for row in cell.show_output.rows %}<tr>{% for v in row %}<td data-v="{{ '' if v is none else v }}">{{ '' if v is none else v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
         </table>
       </div>
       {% endif %}
       {% if cell.status == "stopped" %}<p class="cell-stopped"><em>stopped by the user</em></p>{% endif %}
-      {% if cell.result and cell.result.raw_error %}<p class="cell-error sql-error" role="alert">{{ cell.result.raw_error }}</p>{% endif %}
+      {% if cell.raw_error %}<p class="cell-error sql-error" role="alert">{{ cell.raw_error }}</p>{% endif %}
       {% endif %}
     </div>
 
-    {% if cell.result and not cell.running %}
-    {% set r = cell.result %}
+    {% if cell.elapsed_ms is number and not cell.running %}
     <div class="cell-foot sql-status">
       {%- if cell.status == "ok" -%}
-        {% if r.count is defined %}count{% else %}{{ "{:,}".format(r.row_count) }} row{{ "" if r.row_count == 1 else "s" }}{% endif %}
+        {% if cell.row_count is none %}count{% else %}{{ "{:,}".format(cell.row_count) }} row{{ "" if cell.row_count == 1 else "s" }}{% endif %}
       {%- else -%}
         {{ cell.status }}
-      {%- endif %} &middot; {{ r.elapsed_s }} s &middot; ran <time data-ms="{{ cell.started_at_ms }}" x-data x-text="new Date({{ cell.started_at_ms }}).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })">{{ cell.ran_utc }}</time>
+      {%- endif %} &middot; {{ cell.elapsed_ms / 1000 }} s &middot; ran <time data-ms="{{ cell.started_at_ms }}" x-data x-text="new Date({{ cell.started_at_ms }}).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })">{{ cell.ran_utc }}</time>
       {%- if cell.refreshed_at_ms %} &middot; refreshed <time data-ms="{{ cell.refreshed_at_ms }}" x-data x-text="new Date({{ cell.refreshed_at_ms }}).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })"></time>{% endif %}
       <template x-if="edited"><span class="badge edited" title="The SQL, command or row cap changed since this ran; the cells below were sent what ran">edited, not run</span></template>
     </div>

@@ -33,17 +33,3 @@ def test_refreshing_a_table_shown_in_another_notebook_updates_the_shared_table(b
     assert rows(client, table)["total"] == 1
     assert f"/api/results/{table}/rows" in client.get(f"/n/{a}").text  # the creator's notebook still shows it
     assert f"/api/results/{table}/rows" in client.get(f"/n/{b}").text
-
-
-def test_a_refresh_from_another_notebook_leaves_ownership_and_lifecycle_alone(build_agent, web_client, monkeypatch):
-    client, clock, a, b, table = two_notebooks(build_agent, web_client, monkeypatch)
-    monkeypatch.setenv("FIXED_NOW_MS", "1700000003600")
-    clock.ms += HOUR
-    refresh(client, table)
-
-    assert client.get(f"/n/{b}/delete-preview").json() == {"result": 0, "saved": 0}
-    assert client.get(f"/n/{a}/delete-preview").json() == {"result": 1, "saved": 0}
-    client.post(f"/n/{b}/delete", data={"tables": "delete_rt"})
-    assert rows(client, table)["total"] == 1  # deleting B leaves it
-    client.post(f"/n/{a}/delete", data={"tables": "delete_rt"})
-    assert client.get(f"/api/results/{table}/rows").status_code == 410  # deleting the creator drops it as before

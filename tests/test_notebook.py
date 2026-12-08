@@ -203,7 +203,7 @@ def test_a_cell_can_be_added_holding_a_given_draft_of_its_kind(notebook_parts):
 
 def finish(parts, cell, prompt: str, settings: dict) -> str:
     """Record a finished Run of the Cell with these settings, as a Run module would; returns its id."""
-    run_id = parts.store.start_run(cell, prompt, settings, "")
+    run_id = parts.store.start_run(cell, prompt, settings, None)
     parts.store.finish_run(run_id, "ok")
     return run_id
 
@@ -295,12 +295,13 @@ def test_renaming_trims_to_60_characters_and_refuses_a_blank_title(notebook_part
     assert parts.store.title_of(nb) == "x" * 60
 
 
-def result_table(parts, owner: CellRun, name: str, sources: frozenset[str] | None = None) -> None:
-    """A Result Table `name`, with a row, made by `owner` from these Telemetry tables (None: not known)."""
+def result_table(parts, owner: CellRun, name: str, sources: frozenset[str] | None = None) -> int:
+    """A Result Table `name`, with a row, made by `owner` from these Telemetry tables (None: not known). Returns its
+    id."""
     with closing(sqlite3.connect(parts.results_db)) as con, con:
         con.execute(f"CREATE TABLE {name} (x INTEGER)")
         con.execute(f"INSERT INTO {name} VALUES (1)")
-    parts.tables.register_for(owner, name, sql="SELECT 1", max_rows=1, sources=sources)
+    return parts.tables.register_for(owner, name, sql="SELECT 1", max_rows=1, sources=sources)
 
 
 def cell_with_tables(parts, nb, tag: str = "") -> str:
@@ -348,6 +349,19 @@ def test_deleting_a_notebook_drops_its_rt_tables_only_when_asked(notebook_parts,
     assert not parts.store.exists(nb) and live(parts, cell) == kept
 
 
+def test_a_failure_while_deleting_a_notebook_keeps_all_of_its_cells(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cells = [sql_cell(parts, nb), sql_cell(parts, nb)]
+    with closing(sqlite3.connect(parts.tables.path)) as con, con:
+        con.execute("CREATE TRIGGER fail_second BEFORE DELETE ON cells WHEN OLD.position = 1 "
+                    "BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    with pytest.raises(sqlite3.Error):
+        nbs.delete_notebook(nb)
+    assert ids(parts, nb) == cells
+
+
 def unreadable_results_database(parts) -> None:
     """Make dropping a table fail: the results database's path is a directory."""
     if parts.results_db.exists():
@@ -388,10 +402,9 @@ def answered_ai_cell(parts, nb) -> str:
     """An AI Cell whose latest Run answered "The answer." with table Displays of rt_a and rt_b."""
     cell = parts.notebooks.add_cell(nb, AI)
     run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10, "scope": []})
-    for name in ("rt_a", "rt_b"):
-        result_table(parts, CellRun(cell, run_id), name)
+    a, b = (result_table(parts, CellRun(cell, run_id), name) for name in ("rt_a", "rt_b"))
     parts.store.add_step(run_id, [({"role": "assistant", "content": "The answer."},
-                                   [("table", "rt_a", {}), ("table", "rt_b", {})])])
+                                   [("table", a, {}), ("table", b, {})])])
     return cell
 
 
@@ -506,6 +519,48 @@ def test_a_run_transcript_is_the_latest_runs_messages_and_displays(notebook_part
     assert [i["type"] for i in transcript] == ["message", "display", "display"]
     assert transcript[0]["message"]["content"] == "The answer."
     assert [i["result_table"] for i in transcript[1:]] == ["rt_a", "rt_b"]
+
+
+def test_displays_follow_a_rename_with_no_cell_stale_and_expire_when_the_table_is_deleted_even_if_its_name_is_reused(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cell = answered_ai_cell(parts, nb)
+    copy = nbs.copy_to_markdown_cell(nb, cell)
+    markdown = nbs.cell(nb, copy)
+    assert isinstance(markdown, MarkdownCell)
+    nbs.save_draft(nb, copy, replace(markdown.draft, send_to_ai=True))
+    below = nbs.add_cell(nb, AI)
+    ran_with_context(parts, below, ai_cell_context.context_above(parts.store.cells(nb), below).fingerprint)
+
+    def shown() -> list[list[str | None]]:
+        saved = nbs.cell(nb, copy)
+        assert isinstance(saved, MarkdownCell)
+        displays = [i for i in nbs.run_transcript(nb, cell) if i["type"] == "display"]
+        return [[d["result_table"] for d in found] for found in (displays, nbs.embedded_displays(saved))]
+
+    parts.tables.update("rt_a", new_name="top_ports")
+    assert shown() == [["top_ports", "rt_b"], ["top_ports", "rt_b"]]
+    assert below not in nbs.stale_ids(nb)
+    parts.tables.delete("top_ports")
+    assert shown() == [[None, "rt_b"], [None, "rt_b"]]
+    result_table(parts, CellRun("another-cell", "its-run"), "rt_c")
+    parts.tables.update("rt_c", new_name="top_ports")
+    assert shown() == [[None, "rt_b"], [None, "rt_b"]]
+
+
+def test_a_display_of_a_table_that_is_gone_is_saved_as_expired(notebook_parts):
+    parts = notebook_parts()
+    nbs = parts.notebooks
+    nb = nbs.create_notebook()
+    cell = nbs.add_cell(nb, AI)
+    run_id = finish(parts, cell, "q", {"model": NO_MODEL, "effort": None, "max_rows": 10, "scope": []})
+    gone = result_table(parts, CellRun(cell, run_id), "rt_a")
+    with closing(sqlite3.connect(parts.tables.path)) as con, con:
+        con.execute("DELETE FROM result_tables")
+    parts.store.add_step(run_id, [({"role": "assistant", "content": "Here."}, [("table", gone, {})])])
+    [_, display] = nbs.run_transcript(nb, cell)
+    assert display["result_table"] is None
 
 
 # --- the Semantic Layer scope boxes that tick themselves ---------------------------------------------------------

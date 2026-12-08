@@ -9,7 +9,7 @@ from conftest import (
     register_table,
 )
 
-from flood_agent.catalog import Catalog, CatalogView, CellRun, NameHeld, TableExpired
+from flood_agent.catalog import Catalog, CatalogView, CellRun, NameHeld
 
 HOUR = 3_600_000
 DAY = 24 * HOUR
@@ -41,12 +41,12 @@ def world(tmp_path, clock, query_runner):
 def test_registered_table_is_indexable_with_its_record(world):
     catalog, cid = world
     columns = [{"name": "n", "type": "INTEGER"}]
-    register_table(catalog, "rt_20260101_000000", cid, 7, "Top ports", columns, "show ports", 500)
+    register_table(catalog, "rt_20260101_000000", cid, 7, "Top ports", columns, truncated=True, max_rows=500)
 
     table = catalog["rt_20260101_000000"]
 
     assert (table.name, table.kind, table.owner) == ("rt_20260101_000000", "result", CellRun(cid, "run-7"))
-    assert (table.title, table.columns, table.request, table.truncated_to) == ("Top ports", columns, "show ports", 500)
+    assert (table.title, table.columns, table.truncated_to) == ("Top ports", columns, 500)
     assert (table.retention_ms, table.expires_in_ms) == (HOUR, HOUR)
     assert "rt_20260101_000000" in catalog
 
@@ -66,25 +66,21 @@ def test_unknown_name_is_not_found_and_not_a_member(world):
 
 def test_table_is_live_until_the_exact_expiry_instant_with_no_sweep(world, clock):
     catalog, cid = world
-    register_table(catalog, "rt_a", cid, 1)
+    table_id = register_table(catalog, "rt_a", cid, 1)
     start = clock.now
 
     clock.now = start + HOUR - 1
     assert "rt_a" in catalog and catalog["rt_a"].expires_in_ms == 1
-    assert catalog.live_among(["rt_a"]) == {"rt_a"}
+    assert catalog.live_names([table_id]) == {table_id: "rt_a"}
     assert [t.name for t in catalog.tables_of_cell(cid)] == ["rt_a"]
 
     clock.now = start + HOUR
     assert "rt_a" not in catalog
-    with pytest.raises(TableExpired):
+    with pytest.raises(KeyError):
         catalog["rt_a"]
-    assert catalog.live_among(["rt_a"]) == set()
+    assert catalog.live_names([table_id]) == {}
     assert catalog.tables_of_cell(cid) == []
     assert catalog.names() == []
-
-
-def test_table_expired_is_not_a_key_error():
-    assert not issubclass(TableExpired, KeyError)
 
 
 def test_retention_is_fixed_at_registration(tmp_path, clock, query_runner):
@@ -98,15 +94,6 @@ def test_retention_is_fixed_at_registration(tmp_path, clock, query_runner):
 
     assert changed["rt_a"].retention_ms == HOUR
     assert changed["rt_b"].retention_ms == DAY
-
-
-def test_live_among_returns_only_live_names(world, clock):
-    catalog, cid = world
-    register_table(catalog, "rt_old", cid, 1)
-    clock.now += HOUR
-    register_table(catalog, "rt_new", cid, 2)
-
-    assert catalog.live_among(["rt_old", "rt_new", "unknown"]) == {"rt_new"}
 
 
 def test_a_cells_tables_are_its_own_live_ones_in_creation_order(world, clock, tmp_path):
@@ -132,7 +119,7 @@ def test_read_only_view_reads_but_has_no_write_operations_and_cannot_write(world
     with closing(view._connect()) as con, pytest.raises(sqlite3.OperationalError):
         con.execute("DELETE FROM result_tables")
     with closing(view._connect()) as con, pytest.raises(sqlite3.OperationalError):
-        con.execute("INSERT INTO lookup_tables(name, created_at) VALUES ('lookup_x', 1)")
+        con.execute("INSERT INTO lookup_tables(name) VALUES ('lookup_x')")
     assert "rt_20260101_000000" in catalog
 
 
@@ -143,7 +130,7 @@ def test_kind_of_any_case_covers_telemetry_result_saved_lookup_and_unknown(tmp_p
     register_table(catalog, "rt_20260101_000000", cid, 1)
     register_table(catalog, "busy_ports", cid, 1)
     with closing(sqlite3.connect(app_db)) as con, con:
-        con.execute("INSERT INTO lookup_tables(name, created_at) VALUES ('lookup_ips', 1)")
+        con.execute("INSERT INTO lookup_tables(name) VALUES ('lookup_ips')")
     view = CatalogView(app_db, clock, FLOWS)
 
     kinds = {n: view.kind_of(n) for n in ("FLOWS", "rt_20260101_000000", "Busy_Ports", "lookup_IPS", "nope")}
@@ -183,7 +170,7 @@ def _swept_world(tmp_path, clock, runner, *physical):
     return catalog, "cell-1", results
 
 
-def test_sweep_drops_an_expired_table_and_keeps_it_registered_as_dropped(tmp_path, clock, query_runner):
+def test_sweep_removes_an_expired_table(tmp_path, clock, query_runner):
     catalog, cid, results = _swept_world(tmp_path, clock, query_runner(), "rt_a", "rt_b")
     register_table(catalog, "rt_a", cid, 1)
     clock.now += HOUR - 1
@@ -193,9 +180,7 @@ def test_sweep_drops_an_expired_table_and_keeps_it_registered_as_dropped(tmp_pat
     catalog.sweep()
 
     assert _physical(results) == {"rt_b"}
-    with pytest.raises(TableExpired):
-        catalog["rt_a"]  # still registered, now dropped
-    assert "rt_b" in catalog
+    assert not catalog.holds("rt_a") and "rt_b" in catalog
 
 
 def test_sweep_drops_only_old_unregistered_rt_tables(tmp_path, clock, query_runner):
@@ -273,16 +258,16 @@ def test_listing_gives_every_kind_with_retention_and_time_left(full, clock):
         "expires_in_ms": {"kept": HOUR * 3 // 4, "rt_20260101_000000": HOUR * 3 // 4}}
 
 
-def test_delete_drops_the_table_but_keeps_it_registered_as_expired(full):
+def test_a_deleted_table_is_unknown(full):
     catalog, cid, results_db = full
     _make_tables(results_db, "kept")
     register_table(catalog, "kept", cid, 1)
     catalog.delete("kept")
     assert not _exists(results_db, "kept")
-    with pytest.raises(TableExpired):
+    with pytest.raises(KeyError):
         catalog["kept"]
     with pytest.raises(KeyError):
-        catalog.delete("kept")  # no longer a live table
+        catalog.delete("kept")
 
 
 def test_delete_of_a_lookup_table_unregisters_it_and_a_telemetry_table_is_refused(full):
@@ -304,17 +289,17 @@ def test_a_runs_tables_are_split_into_result_and_saved_and_a_cells_cover_every_r
     by_run = [catalog.tables_of_run(cid, f"run-{n}") for n in (1, 2)]
     assert [[(t.kind) for t in tables] for tables in by_run] == [["result"], ["saved", "result"]]
     assert [t.kind for t in catalog.tables_of_cell(cid)] == ["saved", "result", "result"]  # same instant: by name
-    assert [t.name for t in catalog.earlier_tables_of_cell(cid, "run-2")] == ["rt_20260101_000000"]
+    assert [t.name for t in catalog.tables_of_cell(cid, except_run="run-2")] == ["rt_20260101_000000"]
 
 
-def test_drop_of_cell_drops_only_rt_tables_of_that_cell_and_drop_earlier_spares_the_current_run(full):
+def test_drop_of_cell_drops_only_rt_tables_of_that_cell_and_spares_the_excepted_run(full):
     catalog, cid, results_db = full
     _make_tables(results_db, "rt_a", "rt_b", "kept", "rt_c")
     register_table(catalog, "rt_a", cid, 1)
     register_table(catalog, "rt_b", cid, 2)
     register_table(catalog, "kept", cid, 2)
     register_table(catalog, "rt_c", "cell-2", 3)
-    assert catalog.drop_earlier_of_cell(cid, "run-2") == ["rt_a"]
+    assert catalog.drop_of_cell(cid, except_run="run-2") == ["rt_a"]
     assert not _exists(results_db, "rt_a") and _exists(results_db, "rt_b")
     assert catalog.drop_of_cell(cid) == ["rt_b"]
     assert _exists(results_db, "kept") and _exists(results_db, "rt_c")

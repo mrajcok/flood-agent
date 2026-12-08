@@ -2,11 +2,10 @@ import re
 import sqlite3
 
 from conftest import (
-    DAY,
-    Clock,
     ScriptedLLM,
     ask,
     databases_for_test,
+    main_pane,
     table_script,
 )
 
@@ -48,18 +47,6 @@ def test_renamed_tables_are_listed_as_saved_tables_and_rt_ones_as_result_tables(
     assert listed["result"] == [a_table]
 
 
-def test_result_tables_past_their_retention_are_left_out(build_agent, web_client):
-    clock = Clock()
-    client = web_client(build_agent(ScriptedLLM(*table_script(), *table_script()), clock=clock, result_ttl_ms=DAY))
-    a, _, _ = ask(client, "top ports", scope="flows")
-    clock.ms += DAY // 2
-    b, _, _ = ask(client, "top talkers", scope="flows")
-    a_table, b_table = table_of(client, a), table_of(client, b)
-    clock.ms += DAY // 2 + 1000  # A's table is past its Retention, not yet swept; B's is still live
-    assert client.get("/api/tables").json()["result"] == [b_table]
-    assert client.get(f"/api/results/{a_table}/rows").status_code == 410
-
-
 def app_db_counts(path):
     """Notebooks, cells, Runs, saved messages and saved Traces in the app database."""
     con = sqlite3.connect(path)
@@ -90,10 +77,9 @@ def test_deleting_saved_and_result_tables_leaves_their_displays_showing_expired(
     assert client.delete("/api/tables/ddos_victims").status_code == 204
     listed = client.get("/api/tables").json()
     assert listed["saved"] == [] and listed["result"] == []
-    for name, cid in ((a_table, a), ("ddos_victims", b)):
-        gone = client.get(f"/api/results/{name}/rows")
-        assert gone.status_code == 410 and "expired" in gone.json()["detail"].lower()
-        assert "data-rows-url" not in client.get(f"/n/{cid}").text
+    for notebook in (a, b):
+        page = main_pane(client.get(f"/n/{notebook}").text)
+        assert "expired" in page.lower() and "data-rows-url" not in page
 
 
 def test_telemetry_and_unknown_tables_cannot_be_deleted(build_agent, web_client):

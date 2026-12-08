@@ -69,5 +69,5 @@ async def test_a_rerun_leaves_earlier_tables_out_of_every_system_prompt_but_keep
 
     listed = f"- {old.name} ("
     assert listed not in llm.calls[3][0]["content"] and listed not in llm.calls[4][0]["content"]
-    assert [t.name for t in agent.tables.earlier_tables_of_cell(a, latest_run(agent, nb, a)["id"])] == [old.name]
+    assert [t.name for t in agent.tables.tables_of_cell(a, except_run=latest_run(agent, nb, a)["id"])] == [old.name]
     assert old.name in agent.tables  # still live until its Retention ends

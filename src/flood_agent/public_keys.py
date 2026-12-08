@@ -3,26 +3,14 @@
 import base64
 import hashlib
 import re
-import sqlite3
 from contextlib import closing
 from dataclasses import astuple, dataclass
 from pathlib import Path
-from typing import Callable
 
 # pyrage ships no type information.
 from pyrage import RecipientError, ssh, x25519  # pyright: ignore[reportAttributeAccessIssue]
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS public_key (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  key_line TEXT NOT NULL,
-  type TEXT NOT NULL,
-  fingerprint TEXT NOT NULL,
-  comment TEXT NOT NULL,
-  added_at INTEGER NOT NULL
-);
-"""
-
+from flood_agent.app_database import AppDatabase
 
 MAX_LENGTH = 16_384  # characters: well over the longest accepted key line
 ACCEPTED = ("one age public key (age1…), or an OpenSSH ssh-ed25519 or ssh-rsa (2048 to 4096 bits) public key "
@@ -81,21 +69,19 @@ def _ssh_key(text: str) -> PublicKey:
 class PublicKeys:
     """Where one User's Public Key is kept: at most one, in their app database."""
 
-    def __init__(self, app_db: Path, clock: Callable[[], int]):
-        self.path, self._now = Path(app_db), clock
-        with closing(sqlite3.connect(self.path)) as con, con:
-            con.executescript(SCHEMA)
+    def __init__(self, app_db: Path):
+        self._connect = AppDatabase(app_db).connect
 
     def get(self) -> PublicKey | None:
-        with closing(sqlite3.connect(self.path)) as con:
+        with closing(self._connect()) as con:
             row = con.execute("SELECT key_line, type, fingerprint, comment FROM public_key").fetchone()
         return None if row is None else PublicKey(*row)
 
     def save(self, key: PublicKey) -> None:
         """Keep `key`, in place of any key already on file."""
-        with closing(sqlite3.connect(self.path)) as con, con:
-            con.execute("INSERT OR REPLACE INTO public_key VALUES (1,?,?,?,?,?)", (*astuple(key), self._now()))
+        with closing(self._connect()) as con, con:
+            con.execute("INSERT OR REPLACE INTO public_key VALUES (1,?,?,?,?)", astuple(key))
 
     def remove(self) -> None:
-        with closing(sqlite3.connect(self.path)) as con, con:
+        with closing(self._connect()) as con, con:
             con.execute("DELETE FROM public_key")

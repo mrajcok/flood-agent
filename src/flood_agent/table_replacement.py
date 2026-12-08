@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterator
 
-from flood_agent.catalog import Catalog, CellRun, Table, canonical
+from flood_agent.catalog import Catalog, CellRun, Table
 from flood_agent.queries import QueryRunner
 from flood_agent.table_sources import union
 from flood_agent.tool_outcome import Failed, ResultTableMade, Stopped
@@ -51,37 +51,38 @@ class Replaced:
 class TableReplacement:
     def __init__(self, tables: Catalog, runner: QueryRunner):
         self.tables, self.runner = tables, runner
-        self._busy: set[str] = set()  # tables being replaced now
+        self._busy: set[int] = set()  # ids of the tables being replaced now
         self._lock = threading.Lock()
 
-    def replace(self, name: str, sql: str, max_rows: int, *, stop: threading.Event | None = None,
+    def replace(self, table: Table, sql: str, max_rows: int, *, stop: threading.Event | None = None,
                 rerun: Rerun | None = None) -> Replaced:
-        """Run `sql` and put its rows (at most `max_rows`) under live table `name`; return the updated table and
-        its row count.
+        """Run `sql` and put its rows (at most `max_rows`) in place of those of `table`; return the updated
+        table and its row count.
 
         The rows are built under a temporary name first, then the Table Catalog is written in one step (the
         refresh fields, and for a `rerun` the new owner, title, SQL and row cap), and the swap comes last, so
         a failure leaves the rows and the catalog as they were. Nothing after the swap can undo the catalog.
 
-        KeyError if unknown, `TableExpired` if no longer live, `RefreshInProgress` if it is being replaced,
-        `ReplacementFailed` if the query fails or is stopped."""
-        before = self.tables[name]
-        with self._one_at_a_time(before.name):
+        `UnknownTable` if, before or after the query, `table` is not live or does not have its name (another table
+        may have it: that one is left alone). `RefreshInProgress` if it is being replaced, `ReplacementFailed` if the
+        query fails or is stopped."""
+        with self._one_at_a_time(table):
+            before = self.tables.current(table)
             result = self.runner.run(sql, max_rows, rerun.title if rerun else before.title, stop)
             if not isinstance(result, ResultTableMade):
                 raise ReplacementFailed(result)
             temp, undo = result.result_table, None
-            after = dataclasses.replace(before, columns=result.columns, truncated_to=result.truncated_to,
+            after = dataclasses.replace(before, columns=result.columns, truncated=result.truncated,
                                         sources=result.sources)
             if rerun:
                 after = dataclasses.replace(after, cell_id=rerun.owner.cell_id, run_id=rerun.owner.run_id,
                                             title=rerun.title, sql=sql, max_rows=max_rows)
             with self.tables.settled():  # the catalog row and the rows do not match until both are written
                 try:
-                    # The one catalog write is the step that can be undone, and it refuses a table a sweep expired.
+                    # The one catalog write is the step that can be undone.
                     # Until the swap is done the row may be read beside the old rows or the new, by a query too (which
                     # no lock here holds up), so its sources cover both.
-                    both = union(self.tables[before.name].sources, after.sources)
+                    both = union(self.tables.current(before).sources, after.sources)
                     undo = self.tables.record_replacement(dataclasses.replace(after, sources=both))
                     self.runner.swap(temp, before.name)
                 except BaseException:
@@ -90,20 +91,18 @@ class TableReplacement:
                             self.tables.restore_replacement(undo)
                     finally:
                         self.runner.drop(temp)  # even if the restore fails
-                    self.tables[before.name]  # a sweep dropped the table meanwhile: TableExpired, the plain answer
                     raise
-                self.tables.record_sources(before.name, after.sources)
-            return Replaced(self.tables[before.name], result.row_count)
+                self.tables.record_sources(before.id, after.sources)
+                return Replaced(self.tables.current(before), result.row_count)
 
     @contextmanager
-    def _one_at_a_time(self, name: str) -> Iterator[None]:
-        key = canonical(name)
+    def _one_at_a_time(self, table: Table) -> Iterator[None]:
         with self._lock:
-            if key in self._busy:
-                raise RefreshInProgress(f"{name} is already being replaced; try again when that finishes.")
-            self._busy.add(key)
+            if table.id in self._busy:
+                raise RefreshInProgress(f"{table.name} is already being replaced; try again when that finishes.")
+            self._busy.add(table.id)
         try:
             yield
         finally:
             with self._lock:
-                self._busy.discard(key)
+                self._busy.discard(table.id)

@@ -1,5 +1,5 @@
 <div class="display chart" data-spec="{{ spec_json }}"
-     @table-refreshed="render()" @table-expired="expired = true"
+     @table-renamed.window="$root.dataset.spec = followRename($root.dataset.spec, $event.detail)" @table-refreshed="render()" @table-expired="expired = true"
      x-data="{ view: null, error: false, zoomable: false, expired: false,
                init() { this.render(); },
                async render() {  /* also after a Refresh of the table: vega reloads the data URL */

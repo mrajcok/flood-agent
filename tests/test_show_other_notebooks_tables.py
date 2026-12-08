@@ -39,22 +39,11 @@ def test_deleting_bs_cell_that_showed_as_table_leaves_the_table(build_agent, web
 
 
 def test_when_a_is_deleted_with_its_tables_bs_display_shows_expired(build_agent, web_client):
-    client, a, b, table, _ = two_notebooks(build_agent, web_client)
+    client, a, b, _, _ = two_notebooks(build_agent, web_client)
     client.post(f"/n/{a}/delete", data={"tables": "delete_rt"})
 
-    gone = client.get(f"/api/results/{table}/rows")
-    assert gone.status_code == 410 and "expired" in gone.json()["detail"].lower()
     page = main_pane(client.get(f"/n/{b}").text)
     assert "expired" in page.lower() and "data-rows-url" not in page
-
-
-def test_renaming_as_table_is_followed_by_bs_display(build_agent, web_client):
-    client, a, b, table, _ = two_notebooks(build_agent, web_client)
-    renamed = client.post(f"/api/results/{table}/settings", data={"name": "port_totals", "retention_days": "1"})
-    assert renamed.status_code == 200
-    page = client.get(f"/n/{b}").text
-    assert "/api/results/port_totals/rows" in page and f"/api/results/{table}/rows" not in page
-    assert client.get("/api/results/port_totals/rows").status_code == 200
 
 
 @pytest.mark.tool_errors

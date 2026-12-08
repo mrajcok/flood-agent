@@ -86,7 +86,7 @@ async def test_a_stopped_run_keeps_the_table_its_query_registered_with_that_run(
     (table,) = tables_in(agent, nb)
     cell = agent.notebooks.notebook_page(nb).cells[0]
     assert table.owner == CellRun(cell.cell.id, cell.run["id"])
-    assert (table.title, table.request) == ("Ports", "ports please")
+    assert table.title == "Ports"
 
 
 async def test_a_run_stopped_the_instant_its_tool_call_returns_still_registers_the_table(make_agent, monkeypatch):
